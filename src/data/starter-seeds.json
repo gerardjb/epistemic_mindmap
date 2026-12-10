@@ -1,0 +1,609 @@
+{
+  "schemaVersion": 1,
+  "cartridges": [
+    {
+      "schemaVersion": 1,
+      "id": "ml_ai_atlas",
+      "title": "ML & AI Foundations",
+      "description": "Core mathematical, statistical, and architectural pillars of modern machine learning and AI.",
+      "defaultAudienceLevel": "adult_expert",
+      "nodes": [
+        {
+          "id": "linear_algebra_vectors",
+          "label": "Linear Algebra & Vector Spaces",
+          "summary": "Representing data and learned transformations as vectors, matrices, dot products, and projections in high-dimensional space.",
+          "domain": "ML & AI",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.9,
+            "stabilityDays": 28,
+            "lastReviewed": "2026-12-08T15:00:00Z",
+            "evidenceCount": 5,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "probability_distributions",
+          "label": "Probability & Likelihood",
+          "summary": "Modeling uncertainty with random variables, conditional distributions, expectation, and maximum likelihood estimation.",
+          "domain": "ML & AI",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.86,
+            "stabilityDays": 24,
+            "lastReviewed": "2026-12-07T16:00:00Z",
+            "evidenceCount": 4,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "gradient_descent",
+          "label": "Gradient Descent & Optimization",
+          "summary": "Iteratively updating model parameters along the negative gradient of a loss surface using learning rates, momentum, and adaptive steps.",
+          "domain": "ML & AI",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.88,
+            "stabilityDays": 22,
+            "lastReviewed": "2026-12-09T14:00:00Z",
+            "evidenceCount": 4,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "backpropagation",
+          "label": "Backpropagation & Chain Rule",
+          "summary": "Computing exact parameter gradients across layered computation graphs via reverse-mode automatic differentiation.",
+          "domain": "ML & AI",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.84,
+            "stabilityDays": 18,
+            "lastReviewed": "2026-12-06T12:00:00Z",
+            "evidenceCount": 3,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "regularization_bias_variance",
+          "label": "Regularization & Bias-Variance",
+          "summary": "Controlling generalization error by balancing model capacity, weight penalties, and variance across training samples.",
+          "domain": "ML & AI",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.74,
+            "stabilityDays": 10,
+            "lastReviewed": "2026-11-02T14:00:00Z",
+            "evidenceCount": 2,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "bayesian_inference",
+          "label": "Bayesian Inference",
+          "summary": "Updating prior belief distributions over hypotheses into posterior distributions using observed likelihoods.",
+          "domain": "ML & AI",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.78,
+            "stabilityDays": 12,
+            "lastReviewed": "2026-10-28T16:00:00Z",
+            "evidenceCount": 3,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "embeddings_cosine_similarity",
+          "label": "Embeddings & Cosine Similarity",
+          "summary": "Mapping discrete tokens or concepts into dense vector geometry where angular proximity encodes semantic similarity.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "self_attention_transformers",
+          "label": "Self-Attention & Transformers",
+          "summary": "Routing information dynamically across sequence tokens via scaled query-key dot products and multi-head value aggregation.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "cross_entropy_kl_divergence",
+          "label": "Cross-Entropy & KL Divergence",
+          "summary": "Measuring the information penalty of encoding events from a true distribution using a model's predicted probabilities.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "normalization_deep_nets",
+          "label": "LayerNorm & Residual Streams",
+          "summary": "Stabilizing deep activation scales and gradient flow through skip connections and per-token normalization.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "reinforcement_learning_rlhf",
+          "label": "Reinforcement Learning & RLHF",
+          "summary": "Optimizing sequential policies against reward signals and human preference models while constraining policy drift.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "diffusion_generative_models",
+          "label": "Diffusion Generative Models",
+          "summary": "Learning to reverse gradual Gaussian corruption processes by estimating score functions across noise schedules.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "mechanistic_interpretability",
+          "label": "Mechanistic Interpretability",
+          "summary": "Reverse-engineering neural networks into human-understandable features, circuits, and sparse superposition dictionaries.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "state_space_models",
+          "label": "State Space Sequence Models",
+          "summary": "Compressing long sequences into recurrent hidden state dynamics with selective input-dependent gating for linear-time scaling.",
+          "domain": "ML & AI",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        }
+      ],
+      "edges": [
+        {
+          "source": "linear_algebra_vectors",
+          "target": "gradient_descent",
+          "relation": "prerequisite",
+          "weight": 0.78
+        },
+        {
+          "source": "linear_algebra_vectors",
+          "target": "embeddings_cosine_similarity",
+          "relation": "prerequisite",
+          "weight": 0.88
+        },
+        {
+          "source": "gradient_descent",
+          "target": "backpropagation",
+          "relation": "prerequisite",
+          "weight": 0.86
+        },
+        {
+          "source": "probability_distributions",
+          "target": "bayesian_inference",
+          "relation": "prerequisite",
+          "weight": 0.85
+        },
+        {
+          "source": "probability_distributions",
+          "target": "cross_entropy_kl_divergence",
+          "relation": "prerequisite",
+          "weight": 0.84
+        },
+        {
+          "source": "gradient_descent",
+          "target": "regularization_bias_variance",
+          "relation": "related",
+          "weight": 0.72
+        },
+        {
+          "source": "backpropagation",
+          "target": "normalization_deep_nets",
+          "relation": "prerequisite",
+          "weight": 0.79
+        },
+        {
+          "source": "embeddings_cosine_similarity",
+          "target": "self_attention_transformers",
+          "relation": "prerequisite",
+          "weight": 0.85
+        },
+        {
+          "source": "normalization_deep_nets",
+          "target": "self_attention_transformers",
+          "relation": "related",
+          "weight": 0.76
+        },
+        {
+          "source": "cross_entropy_kl_divergence",
+          "target": "reinforcement_learning_rlhf",
+          "relation": "extends",
+          "weight": 0.64
+        },
+        {
+          "source": "self_attention_transformers",
+          "target": "mechanistic_interpretability",
+          "relation": "extends",
+          "weight": 0.62
+        },
+        {
+          "source": "self_attention_transformers",
+          "target": "state_space_models",
+          "relation": "analogous",
+          "weight": 0.58
+        },
+        {
+          "source": "bayesian_inference",
+          "target": "diffusion_generative_models",
+          "relation": "extends",
+          "weight": 0.55
+        },
+        {
+          "source": "backpropagation",
+          "target": "diffusion_generative_models",
+          "relation": "prerequisite",
+          "weight": 0.6
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "id": "kids_algebra_world_history",
+      "title": "Algebra & World History Explorer",
+      "description": "Pattern-finding in algebra paired with turning points, trade routes, and big ideas across world history.",
+      "defaultAudienceLevel": "youth_middle_high",
+      "nodes": [
+        {
+          "id": "variables_and_expressions",
+          "label": "Variables & Expressions",
+          "summary": "Using letters to represent changing or unknown quantities and rewriting math phrases cleanly.",
+          "domain": "Algebra",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.88,
+            "stabilityDays": 21,
+            "lastReviewed": "2026-12-08T17:00:00Z",
+            "evidenceCount": 4,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "balancing_linear_equations",
+          "label": "Balancing Linear Equations",
+          "summary": "Solving for an unknown by applying the same inverse operation to both sides of an equation so it stays balanced.",
+          "domain": "Algebra",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.83,
+            "stabilityDays": 16,
+            "lastReviewed": "2026-12-07T18:00:00Z",
+            "evidenceCount": 3,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "ratios_and_proportions",
+          "label": "Ratios & Proportions",
+          "summary": "Comparing how two quantities scale together in recipes, maps, speeds, and equivalent fractions.",
+          "domain": "Algebra",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.72,
+            "stabilityDays": 9,
+            "lastReviewed": "2026-11-05T15:00:00Z",
+            "evidenceCount": 2,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "slope_and_linear_graphs",
+          "label": "Slope & Linear Graphs",
+          "summary": "Visualizing constant rates of change as straight lines with rise-over-run steepness and a starting y-intercept.",
+          "domain": "Algebra",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "systems_of_equations",
+          "label": "Systems of Equations",
+          "summary": "Finding the exact point where two relationships are true at the same time using graphs, substitution, or elimination.",
+          "domain": "Algebra",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "factoring_quadratics",
+          "label": "Factoring Quadratics",
+          "summary": "Breaking squared expressions into multiplied binomial factors to uncover where curved parabolas cross zero.",
+          "domain": "Algebra",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "exponential_growth_decay",
+          "label": "Exponential Growth & Decay",
+          "summary": "Patterns that repeatedly multiply by a constant factor, explaining population booms, compound interest, and half-lives.",
+          "domain": "Algebra",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "mesopotamia_early_writing",
+          "label": "Mesopotamia & Early Writing",
+          "summary": "How fertile river valleys sparked the first cities, laws, and cuneiform tablets to track grain, trade, and stories.",
+          "domain": "World History",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.86,
+            "stabilityDays": 20,
+            "lastReviewed": "2026-12-09T16:00:00Z",
+            "evidenceCount": 4,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "ancient_egypt_nile",
+          "label": "Ancient Egypt & the Nile",
+          "summary": "How predictable Nile flooding shaped farming, engineering, hieroglyphs, and unified kingdoms for thousands of years.",
+          "domain": "World History",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.82,
+            "stabilityDays": 15,
+            "lastReviewed": "2026-12-06T16:00:00Z",
+            "evidenceCount": 3,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "silk_road_trade_networks",
+          "label": "The Silk Road & Exchange",
+          "summary": "Overland and maritime trade corridors linking East Asia, the Middle East, and Europe through goods, inventions, and ideas.",
+          "domain": "World History",
+          "status": "VISITED",
+          "proficiency": {
+            "score": 0.71,
+            "stabilityDays": 10,
+            "lastReviewed": "2026-11-01T14:00:00Z",
+            "evidenceCount": 2,
+            "hasCausalExplanation": true
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "classical_greece_democracy",
+          "label": "Classical Greece & Democracy",
+          "summary": "Independent city-states experimenting with citizen assemblies, philosophy, theater, and early geometry.",
+          "domain": "World History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "roman_republic_to_empire",
+          "label": "Roman Republic to Empire",
+          "summary": "How representative institutions, roads, engineering, and military expansion transformed Rome from republic to vast empire.",
+          "domain": "World History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "printing_press_renaissance",
+          "label": "Printing Press & Renaissance",
+          "summary": "Movable-type printing slashing the cost of books and accelerating science, art, and literacy across Europe and beyond.",
+          "domain": "World History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "industrial_revolution",
+          "label": "The Industrial Revolution",
+          "summary": "Steam power, mechanized factories, and railways reshaping daily work, cities, energy use, and global trade.",
+          "domain": "World History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        }
+      ],
+      "edges": [
+        {
+          "source": "variables_and_expressions",
+          "target": "balancing_linear_equations",
+          "relation": "prerequisite",
+          "weight": 0.9
+        },
+        {
+          "source": "ratios_and_proportions",
+          "target": "slope_and_linear_graphs",
+          "relation": "prerequisite",
+          "weight": 0.86
+        },
+        {
+          "source": "balancing_linear_equations",
+          "target": "slope_and_linear_graphs",
+          "relation": "prerequisite",
+          "weight": 0.84
+        },
+        {
+          "source": "slope_and_linear_graphs",
+          "target": "systems_of_equations",
+          "relation": "extends",
+          "weight": 0.82
+        },
+        {
+          "source": "balancing_linear_equations",
+          "target": "factoring_quadratics",
+          "relation": "prerequisite",
+          "weight": 0.74
+        },
+        {
+          "source": "slope_and_linear_graphs",
+          "target": "exponential_growth_decay",
+          "relation": "analogous",
+          "weight": 0.62
+        },
+        {
+          "source": "mesopotamia_early_writing",
+          "target": "ancient_egypt_nile",
+          "relation": "analogous",
+          "weight": 0.8
+        },
+        {
+          "source": "ancient_egypt_nile",
+          "target": "classical_greece_democracy",
+          "relation": "related",
+          "weight": 0.72
+        },
+        {
+          "source": "classical_greece_democracy",
+          "target": "roman_republic_to_empire",
+          "relation": "extends",
+          "weight": 0.82
+        },
+        {
+          "source": "roman_republic_to_empire",
+          "target": "silk_road_trade_networks",
+          "relation": "related",
+          "weight": 0.75
+        },
+        {
+          "source": "silk_road_trade_networks",
+          "target": "printing_press_renaissance",
+          "relation": "extends",
+          "weight": 0.66
+        },
+        {
+          "source": "printing_press_renaissance",
+          "target": "industrial_revolution",
+          "relation": "extends",
+          "weight": 0.68
+        },
+        {
+          "source": "mesopotamia_early_writing",
+          "target": "variables_and_expressions",
+          "relation": "analogous",
+          "weight": 0.42
+        }
+      ]
+    }
+  ]
+}
