@@ -1,0 +1,500 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ForceGraph2D, {
+  type ForceGraphMethods,
+  type LinkObject,
+  type NodeObject,
+} from 'react-force-graph-2d';
+import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import type { EdgeRelation, KnowledgeGraph, KnowledgeNode } from '../schema';
+import {
+  computeLinkDistancePx,
+  type ComputedNodeMetrics,
+  type NodeVisualCategory,
+} from '../services/useAtlasState';
+import type { Theme } from '../services/theme';
+
+type CloudNode = KnowledgeNode & {
+  metrics: ComputedNodeMetrics;
+};
+
+type CloudLink = {
+  source: string;
+  target: string;
+  relation: EdgeRelation;
+  weight: number;
+};
+
+type ForceCloudNode = NodeObject<CloudNode>;
+type ForceCloudLink = LinkObject<CloudNode, CloudLink>;
+
+type CanvasPalette = {
+  background: string;
+  linkDefault: string;
+  linkAnalogous: string;
+  masteredFill: string;
+  masteredRing: string;
+  learningFill: string;
+  learningRing: string;
+  reviewFill: string;
+  reviewRing: string;
+  reviewHalo: string;
+  scaffoldFill: string;
+  scaffoldStroke: string;
+  frontierFill: string;
+  frontierStroke: string;
+  ringTrack: string;
+  selectedHalo: string;
+  labelBg: string;
+  labelText: string;
+  labelMutedText: string;
+};
+
+const LIGHT_PALETTE: CanvasPalette = {
+  background: '#f8fafc',
+  linkDefault: 'rgba(100, 116, 139, 0.28)',
+  linkAnalogous: 'rgba(139, 92, 246, 0.42)',
+  masteredFill: '#4f46e5',
+  masteredRing: '#10b981',
+  learningFill: '#6366f1',
+  learningRing: '#3b82f6',
+  reviewFill: '#d97706',
+  reviewRing: '#f59e0b',
+  reviewHalo: 'rgba(245, 158, 11, 0.32)',
+  scaffoldFill: 'rgba(14, 165, 233, 0.14)',
+  scaffoldStroke: '#0284c7',
+  frontierFill: 'rgba(148, 163, 184, 0.14)',
+  frontierStroke: '#64748b',
+  ringTrack: 'rgba(148, 163, 184, 0.35)',
+  selectedHalo: 'rgba(79, 70, 229, 0.28)',
+  labelBg: 'rgba(255, 255, 255, 0.88)',
+  labelText: '#0f172a',
+  labelMutedText: '#475569',
+};
+
+const DARK_PALETTE: CanvasPalette = {
+  background: '#020617',
+  linkDefault: 'rgba(148, 163, 184, 0.24)',
+  linkAnalogous: 'rgba(167, 139, 250, 0.42)',
+  masteredFill: '#6366f1',
+  masteredRing: '#34d399',
+  learningFill: '#818cf8',
+  learningRing: '#60a5fa',
+  reviewFill: '#f59e0b',
+  reviewRing: '#fbbf24',
+  reviewHalo: 'rgba(251, 191, 36, 0.34)',
+  scaffoldFill: 'rgba(56, 189, 248, 0.14)',
+  scaffoldStroke: '#38bdf8',
+  frontierFill: 'rgba(148, 163, 184, 0.10)',
+  frontierStroke: '#94a3b8',
+  ringTrack: 'rgba(71, 85, 105, 0.55)',
+  selectedHalo: 'rgba(129, 140, 248, 0.36)',
+  labelBg: 'rgba(15, 23, 42, 0.84)',
+  labelText: '#f1f5f9',
+  labelMutedText: '#cbd5e1',
+};
+
+// Pre-allocated dash arrays so nodeCanvasObject remains allocation-free inside animation frames.
+const DASH_SCAFFOLD: number[] = [3, 2.5];
+const DASH_FRONTIER: number[] = [2, 3];
+const DASH_NONE: number[] = [];
+const LINK_DASH_ANALOGOUS: number[] = [4, 3];
+
+export type EpistemicDebugSnapshot = {
+  graphId: string;
+  theme: Theme;
+  nodeCount: number;
+  edgeCount: number;
+  selectedNodeId: string | null;
+  categories: Record<NodeVisualCategory, number>;
+  nodes: Array<{
+    id: string;
+    label: string;
+    status: KnowledgeNode['status'];
+    visualCategory: NodeVisualCategory;
+    score: number;
+    retentionProbability: number;
+    needsReview: boolean;
+    semanticDistance: number;
+    recommendedMode: ComputedNodeMetrics['recommendedMode'];
+    x: number | null;
+    y: number | null;
+  }>;
+  selectNodeById: (id: string | null) => void;
+};
+
+declare global {
+  interface Window {
+    __EPISTEMIC_DEBUG__?: EpistemicDebugSnapshot;
+  }
+}
+
+export type KnowledgeCloudProps = {
+  graph: KnowledgeGraph;
+  nodeMetrics: Map<string, ComputedNodeMetrics>;
+  theme: Theme;
+  selectedNodeId: string | null;
+  onSelectNode: (nodeId: string | null) => void;
+};
+
+export function KnowledgeCloud({
+  graph,
+  nodeMetrics,
+  theme,
+  selectedNodeId,
+  onSelectNode,
+}: KnowledgeCloudProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const fgRef = useRef<ForceGraphMethods<ForceCloudNode, ForceCloudLink> | undefined>(undefined);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number }>({
+    width: 900,
+    height: 600,
+  });
+  const hoveredIdRef = useRef<string | null>(null);
+
+  const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setDimensions({
+          width: Math.floor(rect.width),
+          height: Math.floor(rect.height),
+        });
+      }
+    };
+
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const graphData = useMemo<{ nodes: ForceCloudNode[]; links: ForceCloudLink[] }>(() => {
+    const nodes: ForceCloudNode[] = graph.nodes.map((node) => {
+      const metrics = nodeMetrics.get(node.id) ?? {
+        nodeId: node.id,
+        retentionProbability: 0,
+        needsReview: false,
+        semanticDistance: 1,
+        recommendedMode: 'FRONTIER' as const,
+        visualCategory: 'UNVISITED_FRONTIER' as const,
+        anchorNodes: [],
+      };
+      return {
+        ...node,
+        metrics,
+      };
+    });
+
+    const links: ForceCloudLink[] = graph.edges.map((edge) => ({
+      source: edge.source,
+      target: edge.target,
+      relation: edge.relation,
+      weight: edge.weight,
+    }));
+
+    return { nodes, links };
+  }, [graph, nodeMetrics]);
+
+  // Configure link force distances & charge repulsion when graph switches.
+  useEffect(() => {
+    const fg = fgRef.current;
+    if (!fg) return;
+
+    const linkForce = fg.d3Force('link');
+    if (linkForce && typeof linkForce.distance === 'function') {
+      linkForce.distance((link: ForceCloudLink) => computeLinkDistancePx(link.weight ?? 0.5));
+    }
+    const chargeForce = fg.d3Force('charge');
+    if (chargeForce && typeof chargeForce.strength === 'function') {
+      chargeForce.strength(-280);
+    }
+    fg.d3ReheatSimulation();
+
+    const fitTimer = window.setTimeout(() => {
+      fg.zoomToFit(450, 110);
+    }, 320);
+    return () => window.clearTimeout(fitTimer);
+  }, [graphData]);
+
+  // Expose debug state hook for canvas verification (AGENTS.md Section 6.4).
+  useEffect(() => {
+    const syncDebug = () => {
+      const categories: Record<NodeVisualCategory, number> = {
+        VISITED_MASTERED: 0,
+        VISITED_LEARNING: 0,
+        VISITED_REVIEW_DUE: 0,
+        UNVISITED_SCAFFOLD: 0,
+        UNVISITED_FRONTIER: 0,
+      };
+
+      const debugNodes = graphData.nodes.map((node) => {
+        categories[node.metrics.visualCategory] += 1;
+        return {
+          id: node.id,
+          label: node.label,
+          status: node.status,
+          visualCategory: node.metrics.visualCategory,
+          score: node.proficiency.score,
+          retentionProbability: node.metrics.retentionProbability,
+          needsReview: node.metrics.needsReview,
+          semanticDistance: node.metrics.semanticDistance,
+          recommendedMode: node.metrics.recommendedMode,
+          x: typeof node.x === 'number' ? Math.round(node.x) : null,
+          y: typeof node.y === 'number' ? Math.round(node.y) : null,
+        };
+      });
+
+      window.__EPISTEMIC_DEBUG__ = {
+        graphId: graph.id,
+        theme,
+        nodeCount: graphData.nodes.length,
+        edgeCount: graphData.links.length,
+        selectedNodeId,
+        categories,
+        nodes: debugNodes,
+        selectNodeById: onSelectNode,
+      };
+    };
+
+    syncDebug();
+    const timer = window.setTimeout(syncDebug, 600);
+    return () => window.clearTimeout(timer);
+  }, [graph.id, graphData, onSelectNode, selectedNodeId, theme]);
+
+  const drawNode = useCallback(
+    (node: ForceCloudNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
+      const category = node.metrics.visualCategory;
+      const isSelected = node.id === selectedNodeId;
+      const isHovered = node.id === hoveredIdRef.current;
+
+      const baseRadius =
+        node.status === 'VISITED'
+          ? 7.5 + node.proficiency.score * 4.5
+          : category === 'UNVISITED_SCAFFOLD'
+            ? 8
+            : 6.5;
+
+      // 1. Selected / hovered focus halo
+      if (isSelected || isHovered) {
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 6.5, 0, Math.PI * 2, false);
+        ctx.fillStyle = palette.selectedHalo;
+        ctx.fill();
+      }
+
+      // 2. Decayed retention amber halo (REVIEW due)
+      if (category === 'VISITED_REVIEW_DUE') {
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 5.2, 0, Math.PI * 2, false);
+        ctx.fillStyle = palette.reviewHalo;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 5.2, 0, Math.PI * 2, false);
+        ctx.lineWidth = 1.4 / Math.max(globalScale, 0.6);
+        ctx.strokeStyle = palette.reviewRing;
+        ctx.stroke();
+      }
+
+      // 3. Node core & visual state encoding
+      if (node.status === 'VISITED') {
+        // Core fill
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius - 1.6, 0, Math.PI * 2, false);
+        ctx.fillStyle =
+          category === 'VISITED_REVIEW_DUE'
+            ? palette.reviewFill
+            : category === 'VISITED_MASTERED'
+              ? palette.masteredFill
+              : palette.learningFill;
+        ctx.fill();
+
+        // Outer proficiency ring track
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 1.2, 0, Math.PI * 2, false);
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = palette.ringTrack;
+        ctx.stroke();
+
+        // Solid proficiency progress arc (starts at 12 o'clock)
+        const startAngle = -Math.PI / 2;
+        const endAngle = startAngle + Math.PI * 2 * Math.max(0.05, node.proficiency.score);
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 1.2, startAngle, endAngle, false);
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle =
+          category === 'VISITED_REVIEW_DUE'
+            ? palette.reviewRing
+            : category === 'VISITED_MASTERED'
+              ? palette.masteredRing
+              : palette.learningRing;
+        ctx.stroke();
+      } else {
+        // UNVISITED ghost node: translucent fill + dashed border
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius, 0, Math.PI * 2, false);
+        ctx.fillStyle =
+          category === 'UNVISITED_SCAFFOLD' ? palette.scaffoldFill : palette.frontierFill;
+        ctx.fill();
+
+        ctx.setLineDash(category === 'UNVISITED_SCAFFOLD' ? DASH_SCAFFOLD : DASH_FRONTIER);
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle =
+          category === 'UNVISITED_SCAFFOLD' ? palette.scaffoldStroke : palette.frontierStroke;
+        ctx.stroke();
+        ctx.setLineDash(DASH_NONE);
+      }
+
+      // 4. Label pill below node
+      const fontSize = Math.max(10, Math.min(13, 12 / Math.sqrt(Math.max(globalScale, 0.45))));
+      ctx.font = `${isSelected ? '600' : '500'} ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+      const label = node.label;
+      const textWidth = ctx.measureText(label).width;
+      const padX = 4;
+      const padY = 2;
+      const boxW = textWidth + padX * 2;
+      const boxH = fontSize + padY * 2;
+      const labelY = y + baseRadius + 5.5;
+
+      ctx.fillStyle = palette.labelBg;
+      ctx.fillRect(x - boxW / 2, labelY, boxW, boxH);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = node.status === 'VISITED' ? palette.labelText : palette.labelMutedText;
+      ctx.fillText(label, x, labelY + padY);
+    },
+    [palette, selectedNodeId],
+  );
+
+  const paintPointerArea = useCallback(
+    (node: ForceCloudNode, paintColor: string, ctx: CanvasRenderingContext2D) => {
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
+      const hitRadius = node.status === 'VISITED' ? 16 : 13;
+      ctx.beginPath();
+      ctx.arc(x, y, hitRadius, 0, Math.PI * 2, false);
+      ctx.fillStyle = paintColor;
+      ctx.fill();
+    },
+    [],
+  );
+
+  const handleZoomIn = () => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    fg.zoom(fg.zoom() * 1.3, 250);
+  };
+
+  const handleZoomOut = () => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    fg.zoom(fg.zoom() / 1.3, 250);
+  };
+
+  const handleFitView = () => {
+    fgRef.current?.zoomToFit(400, 110);
+  };
+
+  return (
+    <div ref={containerRef} className="relative h-full w-full overflow-hidden">
+      <ForceGraph2D
+        ref={fgRef}
+        width={dimensions.width}
+        height={dimensions.height}
+        graphData={graphData}
+        backgroundColor={palette.background}
+        cooldownTicks={120}
+        warmupTicks={35}
+        nodeCanvasObject={drawNode}
+        nodePointerAreaPaint={paintPointerArea}
+        linkColor={(link: ForceCloudLink) =>
+          link.relation === 'analogous' ? palette.linkAnalogous : palette.linkDefault
+        }
+        linkWidth={(link: ForceCloudLink) => 1 + (link.weight ?? 0.5) * 1.4}
+        linkLineDash={(link: ForceCloudLink) =>
+          link.relation === 'analogous' ? LINK_DASH_ANALOGOUS : null
+        }
+        onNodeClick={(node: ForceCloudNode) => {
+          onSelectNode(node.id);
+          if (typeof node.x === 'number' && typeof node.y === 'number') {
+            fgRef.current?.centerAt(node.x, node.y, 350);
+          }
+        }}
+        onNodeHover={(node: ForceCloudNode | null) => {
+          hoveredIdRef.current = node ? node.id : null;
+        }}
+        onBackgroundClick={() => onSelectNode(null)}
+        onEngineStop={() => {
+          if (window.__EPISTEMIC_DEBUG__) {
+            for (const n of graphData.nodes) {
+              const entry = window.__EPISTEMIC_DEBUG__.nodes.find((d) => d.id === n.id);
+              if (entry && typeof n.x === 'number' && typeof n.y === 'number') {
+                entry.x = Math.round(n.x);
+                entry.y = Math.round(n.y);
+              }
+            }
+          }
+        }}
+      />
+
+      {/* Floating Legend */}
+      <div className="pointer-events-auto absolute bottom-4 left-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs text-slate-700 shadow-sm backdrop-blur-md dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-200">
+        <span className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-indigo-600 ring-2 ring-emerald-500 dark:bg-indigo-500 dark:ring-emerald-400" />
+          Mastered
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-amber-400/60" />
+          Review Due (&lt;80% retention)
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full border border-dashed border-sky-600 bg-sky-500/20 dark:border-sky-400" />
+          Scaffold Neighbor
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full border border-dashed border-slate-500 bg-slate-400/15 dark:border-slate-400" />
+          Frontier
+        </span>
+      </div>
+
+      {/* Floating Zoom Controls */}
+      <div className="pointer-events-auto absolute right-4 bottom-4 flex flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={handleZoomIn}
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white/90 text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800"
+          aria-label="Zoom in"
+          title="Zoom in"
+        >
+          <ZoomIn className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleZoomOut}
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white/90 text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800"
+          aria-label="Zoom out"
+          title="Zoom out"
+        >
+          <ZoomOut className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleFitView}
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white/90 text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800"
+          aria-label="Fit knowledge cloud to view"
+          title="Fit to view"
+        >
+          <Maximize2 className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+}

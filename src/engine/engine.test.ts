@@ -1,0 +1,291 @@
+import { describe, expect, it } from 'vitest';
+import rawStarterSeeds from '../data/starter-seeds.json';
+import {
+  StarterCatalogSchema,
+  type CartographerDiff,
+  type KnowledgeGraph,
+  type KnowledgeNode,
+} from '../schema';
+import {
+  NON_CAUSAL_SCORE_CAP,
+  RETENTION_REVIEW_THRESHOLD,
+  SCAFFOLD_DISTANCE_THRESHOLD,
+  applyCartographerDiff,
+  computeGraphMetrics,
+  computeLinkDistancePx,
+  computeNodeSemanticDistance,
+  computeRetentionProbability,
+  computeVisitedCenterOfMass,
+  cosineSimilarity,
+  determineSessionMode,
+  isMastered,
+  needsReview,
+  selectAnchorNodes,
+  semanticDistanceFromVectors,
+} from './index';
+
+describe('mastery engine: FSRS retention decay', () => {
+  const now = new Date('2026-12-10T12:00:00Z');
+
+  it('returns 0 when never reviewed or stability is 0', () => {
+    expect(
+      computeRetentionProbability(
+        {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        now,
+      ),
+    ).toBe(0);
+  });
+
+  it('matches FSRS anchor (~0.90 at elapsed == stabilityDays) and decays monotonically below 0.80', () => {
+    const rAt0 = computeRetentionProbability(
+      {
+        score: 0.85,
+        stabilityDays: 10,
+        lastReviewed: '2026-12-10T12:00:00Z',
+        evidenceCount: 3,
+        hasCausalExplanation: true,
+      },
+      now,
+    );
+    const rAt10Days = computeRetentionProbability(
+      {
+        score: 0.85,
+        stabilityDays: 10,
+        lastReviewed: '2026-11-30T12:00:00Z',
+        evidenceCount: 3,
+        hasCausalExplanation: true,
+      },
+      now,
+    );
+    const rAt35Days = computeRetentionProbability(
+      {
+        score: 0.85,
+        stabilityDays: 10,
+        lastReviewed: '2026-11-05T12:00:00Z',
+        evidenceCount: 3,
+        hasCausalExplanation: true,
+      },
+      now,
+    );
+
+    expect(rAt0).toBe(1);
+    expect(rAt10Days).toBeCloseTo(0.9, 2);
+    expect(rAt35Days).toBeLessThan(RETENTION_REVIEW_THRESHOLD);
+    expect(rAt0).toBeGreaterThan(rAt10Days);
+    expect(rAt10Days).toBeGreaterThan(rAt35Days);
+  });
+
+  it('flags visited nodes with retention < 0.80 as needing review, but never unvisited nodes', () => {
+    const decayedVisited: KnowledgeNode = {
+      id: 'bayesian',
+      label: 'Bayesian Inference',
+      summary: 'Updating priors with likelihoods.',
+      status: 'VISITED',
+      proficiency: {
+        score: 0.78,
+        stabilityDays: 10,
+        lastReviewed: '2026-10-25T12:00:00Z',
+        evidenceCount: 3,
+        hasCausalExplanation: true,
+      },
+      misconceptions: [],
+    };
+    const unvisited: KnowledgeNode = {
+      ...decayedVisited,
+      id: 'unvisited',
+      status: 'UNVISITED',
+      proficiency: {
+        score: 0,
+        stabilityDays: 0,
+        lastReviewed: null,
+        evidenceCount: 0,
+        hasCausalExplanation: false,
+      },
+    };
+
+    expect(needsReview(decayedVisited, now)).toBe(true);
+    expect(needsReview(unvisited, now)).toBe(false);
+  });
+});
+
+describe('mastery engine: deterministic updates and causal Mastery Gate', () => {
+  const now = new Date('2026-12-10T15:00:00Z');
+
+  const learningNode: KnowledgeNode = {
+    id: 'gradient_descent',
+    label: 'Gradient Descent',
+    summary: 'Optimizing loss along negative gradients.',
+    status: 'VISITED',
+    proficiency: {
+      score: 0.72,
+      stabilityDays: 6,
+      lastReviewed: '2026-12-08T15:00:00Z',
+      evidenceCount: 2,
+      hasCausalExplanation: false,
+    },
+    misconceptions: ['thinks gradient points downhill'],
+  };
+
+  it('caps proficiency strictly below 0.80 when sessions are multiple-choice only', () => {
+    const mcOnlyDiff: CartographerDiff = {
+      targetNodeId: 'gradient_descent',
+      reasoningQuality: 4,
+      demonstratedCausalReasoning: true,
+      usedMultipleChoiceOnly: true,
+      evidenceSummary: 'Selected correct multiple-choice options without free-text explanation.',
+      misconceptionsDetected: [],
+      resolvedMisconceptions: [],
+      proposedAdjacentNodes: [],
+    };
+
+    const updated = applyCartographerDiff(learningNode, mcOnlyDiff, now);
+    expect(updated.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(updated.proficiency.score).toBeLessThan(0.8);
+    expect(updated.proficiency.hasCausalExplanation).toBe(false);
+    expect(isMastered(updated)).toBe(false);
+  });
+
+  it('caps proficiency strictly below 0.80 when reasoningQuality < 3 even with free text', () => {
+    const shallowDiff: CartographerDiff = {
+      targetNodeId: 'gradient_descent',
+      reasoningQuality: 2,
+      demonstratedCausalReasoning: true,
+      usedMultipleChoiceOnly: false,
+      evidenceSummary: 'Recalled terminology without explaining why step size matters.',
+      misconceptionsDetected: [],
+      resolvedMisconceptions: [],
+      proposedAdjacentNodes: [],
+    };
+
+    const once = applyCartographerDiff(learningNode, shallowDiff, now);
+    const twice = applyCartographerDiff(once, shallowDiff, now);
+    expect(twice.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(isMastered(twice)).toBe(false);
+  });
+
+  it('unlocks mastery (>= 0.80) once user demonstrates free-text causal reasoning with quality >= 3', () => {
+    const causalDiff: CartographerDiff = {
+      targetNodeId: 'gradient_descent',
+      reasoningQuality: 3,
+      demonstratedCausalReasoning: true,
+      usedMultipleChoiceOnly: false,
+      evidenceSummary: 'Explained why subtracting the gradient moves opposite steepest ascent.',
+      misconceptionsDetected: ['confuses momentum with learning rate'],
+      resolvedMisconceptions: ['thinks gradient points downhill'],
+      proposedAdjacentNodes: [],
+    };
+
+    const updated = applyCartographerDiff(learningNode, causalDiff, now);
+    expect(updated.proficiency.score).toBeGreaterThanOrEqual(0.8);
+    expect(updated.proficiency.hasCausalExplanation).toBe(true);
+    expect(updated.proficiency.evidenceCount).toBe(3);
+    expect(updated.proficiency.stabilityDays).toBeGreaterThan(learningNode.proficiency.stabilityDays);
+    expect(isMastered(updated)).toBe(true);
+    expect(updated.misconceptions).toEqual(['confuses momentum with learning rate']);
+  });
+});
+
+describe('topology engine: cosine projection and mode routing', () => {
+  it('computes normalized cosine similarity and semantic distance accurately', () => {
+    expect(cosineSimilarity([1, 0, 0], [1, 0, 0])).toBeCloseTo(1, 5);
+    expect(cosineSimilarity([1, 0, 0], [0, 1, 0])).toBeCloseTo(0, 5);
+    expect(semanticDistanceFromVectors([1, 0, 0], [1, 0, 0])).toBe(0);
+    expect(semanticDistanceFromVectors([1, 0, 0], [0, 1, 0])).toBe(1);
+    expect(semanticDistanceFromVectors([1, 0], [0.8, 0.6])).toBeCloseTo(0.2, 4);
+  });
+
+  it('projects unvisited nodes relative to the proficiency-weighted visited center of mass', () => {
+    const embeddedGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'embed_topology',
+      title: 'Embedded Graph',
+      description: '',
+      defaultAudienceLevel: 'adult_expert',
+      nodes: [
+        {
+          id: 'mastered_anchor',
+          label: 'Mastered Anchor',
+          summary: 'High-proficiency anchor',
+          embedding: [1, 0, 0],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.9,
+            stabilityDays: 20,
+            lastReviewed: '2026-12-09T12:00:00Z',
+            evidenceCount: 4,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'near_neighbor',
+          label: 'Near Neighbor',
+          summary: 'Close unvisited concept',
+          embedding: [0.92, 0.39, 0],
+          status: 'UNVISITED',
+          proficiency: {
+            score: 0,
+            stabilityDays: 0,
+            lastReviewed: null,
+            evidenceCount: 0,
+            hasCausalExplanation: false,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'distant_frontier',
+          label: 'Distant Frontier',
+          summary: 'Orthogonal unvisited concept',
+          embedding: [0, 0, 1],
+          status: 'UNVISITED',
+          proficiency: {
+            score: 0,
+            stabilityDays: 0,
+            lastReviewed: null,
+            evidenceCount: 0,
+            hasCausalExplanation: false,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [],
+    };
+
+    const center = computeVisitedCenterOfMass(embeddedGraph.nodes);
+    expect(center).not.toBeNull();
+
+    const nearDist = computeNodeSemanticDistance(embeddedGraph.nodes[1]!, embeddedGraph, center);
+    const farDist = computeNodeSemanticDistance(embeddedGraph.nodes[2]!, embeddedGraph, center);
+
+    expect(nearDist).toBeLessThan(SCAFFOLD_DISTANCE_THRESHOLD);
+    expect(farDist).toBeGreaterThanOrEqual(SCAFFOLD_DISTANCE_THRESHOLD);
+    expect(determineSessionMode(embeddedGraph.nodes[1]!, embeddedGraph, nearDist)).toBe('SCAFFOLD');
+    expect(determineSessionMode(embeddedGraph.nodes[2]!, embeddedGraph, farDist)).toBe('FRONTIER');
+
+    const anchors = selectAnchorNodes(embeddedGraph.nodes[1]!, embeddedGraph);
+    expect(anchors[0]?.id).toBe('mastered_anchor');
+  });
+
+  it('produces all visual categories (mastered, review due, scaffold, frontier) on starter cartridges', () => {
+    const catalog = StarterCatalogSchema.parse(rawStarterSeeds);
+    const now = new Date('2026-12-10T15:00:00Z');
+
+    for (const cartridge of catalog.cartridges) {
+      const metrics = computeGraphMetrics(cartridge, now);
+      const categories = new Set(Array.from(metrics.values()).map((m) => m.visualCategory));
+
+      expect(categories.has('VISITED_MASTERED')).toBe(true);
+      expect(categories.has('VISITED_REVIEW_DUE')).toBe(true);
+      expect(categories.has('UNVISITED_SCAFFOLD')).toBe(true);
+      expect(categories.has('UNVISITED_FRONTIER')).toBe(true);
+    }
+
+    expect(computeLinkDistancePx(0.9)).toBeLessThan(computeLinkDistancePx(0.3));
+  });
+});
