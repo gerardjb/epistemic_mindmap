@@ -1,0 +1,393 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ChallengeDrawer } from '../components/ChallengeDrawer';
+import { ExploreTopicBar } from '../components/ExploreTopicBar';
+import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
+import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
+import type { EmbedderClient } from './embedderClient';
+import { useAtlasState } from './useAtlasState';
+
+// Enable React 18 act environment in Vitest/jsdom.
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// jsdom does not implement scrollIntoView by default.
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+
+type HarnessProps = {
+  store: AtlasPersistenceStore;
+  embedder?: EmbedderClient;
+  onExpose: (api: ReturnType<typeof useAtlasState>) => void;
+};
+
+function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
+  const atlas = useAtlasState({ store, embedder });
+  onExpose(atlas);
+
+  return (
+    <div>
+      <div data-testid="active-graph-id">{atlas.activeGraph.id}</div>
+      <div data-testid="node-count">{atlas.activeGraph.nodes.length}</div>
+      <ExploreTopicBar
+        isExploring={atlas.isExploringTopic}
+        embedderStatus={atlas.embedderStatus}
+        onExploreTopic={(topic) => atlas.exploreFreeformTopic(topic)}
+      />
+      {atlas.selectedNode && atlas.selectedSessionContext && atlas.isChallengeOpen && (
+        <ChallengeDrawer
+          sessionContext={atlas.selectedSessionContext}
+          existingNodeIds={atlas.activeGraph.nodes.map((n) => n.id)}
+          providerId="mock"
+          modelId="epistemic-mock-v1"
+          apiKey={null}
+          mockChunkDelayMs={0}
+          onCommitEvaluation={atlas.applySessionEvaluation}
+          onAddCandidates={atlas.addProposedCandidatesToGraph}
+          onOpenSettings={() => {}}
+          onClose={atlas.closeChallenge}
+        />
+      )}
+    </div>
+  );
+}
+
+async function flushPromises(cycles = 4) {
+  for (let i = 0; i < cycles; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('completes a SCAFFOLD session on an unvisited node, updates canvas mastery live, persists to profile storage, and adds a proposed neighbor', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises();
+
+    expect(latestAtlas.isHydrated).toBe(true);
+    const targetId = 'embeddings_cosine_similarity';
+    const beforeNode = latestAtlas.activeGraph.nodes.find((n) => n.id === targetId);
+    expect(beforeNode?.status).toBe('UNVISITED');
+    expect(beforeNode?.proficiency.score).toBe(0);
+    expect(latestAtlas.nodeMetrics.get(targetId)?.recommendedMode).toBe('SCAFFOLD');
+
+    // Launch SCAFFOLD session
+    await act(async () => {
+      latestAtlas.openChallengeForNode(targetId);
+    });
+    await flushPromises();
+
+    // Opening mock tutor turn should reference an injected anchor node
+    expect(container.textContent).toContain('Embeddings & Cosine Similarity');
+    expect(container.textContent).toContain('Linear Algebra & Vector Spaces');
+
+    // Type a substantive free-text causal explanation
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement | null;
+    expect(textarea).not.toBeNull();
+    const sendButton = container.querySelector('button[aria-label="Send response"]') as HTMLButtonElement | null;
+    expect(sendButton).not.toBeNull();
+
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(
+        textarea,
+        'Because queries and keys compute dot-product similarity, scaling by sqrt(d_k) prevents softmax saturation so gradients stay stable and values aggregate relevant context.',
+      );
+      textarea!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    await act(async () => {
+      sendButton!.click();
+    });
+    await flushPromises();
+
+    // Click "Complete & Evaluate Session"
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    );
+    expect(evalButton).toBeDefined();
+    expect(evalButton?.disabled).toBe(false);
+
+    await act(async () => {
+      evalButton!.click();
+    });
+    await flushPromises();
+
+    // Verify Cartographer evaluation card rendered
+    expect(container.textContent).toContain('Cartographer Evaluation Applied Live');
+    expect(container.textContent).toContain('Causal Reasoning Verified');
+
+    // Verify live graph state updated (canvas source of truth)
+    const afterNode = latestAtlas.activeGraph.nodes.find((n) => n.id === targetId);
+    expect(afterNode?.status).toBe('VISITED');
+    expect(afterNode?.proficiency.score).toBeGreaterThan(0.4);
+    expect(afterNode?.proficiency.hasCausalExplanation).toBe(true);
+    expect(afterNode?.proficiency.evidenceCount).toBe(1);
+
+    // Verify persistence to profile-scoped storage
+    const persistedGraph = await store.getGraphForProfile(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+    );
+    expect(persistedGraph?.nodes.find((n) => n.id === targetId)?.status).toBe('VISITED');
+
+    const persistedSessions = await store.listSessionsForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      targetId,
+    );
+    expect(persistedSessions).toHaveLength(1);
+    expect(persistedSessions[0]?.diff.demonstratedCausalReasoning).toBe(true);
+
+    // Click "Add to Map" on the first proposed adjacent node
+    const nodeCountBeforeAdd = latestAtlas.activeGraph.nodes.length;
+    const addButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Add to Map'),
+    );
+    expect(addButton).toBeDefined();
+
+    await act(async () => {
+      addButton!.click();
+    });
+    await flushPromises();
+
+    expect(latestAtlas.activeGraph.nodes.length).toBe(nodeCountBeforeAdd + 1);
+  });
+
+  it('restores decayed REVIEW node retention and lifts it to VISITED_MASTERED on causal recall', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises();
+
+    // bayesian_inference starts decayed (score 0.78, lastReviewed in Oct 2026) -> VISITED_REVIEW_DUE
+    const targetId = 'bayesian_inference';
+    expect(latestAtlas.nodeMetrics.get(targetId)?.visualCategory).toBe('VISITED_REVIEW_DUE');
+
+    await act(async () => {
+      latestAtlas.openChallengeForNode(targetId);
+    });
+    await flushPromises();
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    const sendButton = container.querySelector('button[aria-label="Send response"]') as HTMLButtonElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(
+        textarea,
+        'Because the posterior is proportional to prior times likelihood, a strong prior dampens noisy evidence until repeated observations shift the likelihood enough to dominate.',
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton.click();
+    });
+    await flushPromises();
+
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    )!;
+    await act(async () => {
+      evalButton.click();
+    });
+    await flushPromises();
+
+    const updatedMetrics = computeGraphMetrics(latestAtlas.activeGraph).get(targetId);
+    const updatedNode = latestAtlas.activeGraph.nodes.find((n) => n.id === targetId)!;
+    expect(updatedNode.proficiency.score).toBeGreaterThanOrEqual(0.8);
+    expect(updatedMetrics?.needsReview).toBe(false);
+    expect(updatedMetrics?.visualCategory).toBe('VISITED_MASTERED');
+  });
+
+  it('enforces the Mastery Gate (< 0.80 cap) on multiple-choice-only answers without causal reasoning', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises();
+
+    // Seed an unvisited node to 0.77 without causal credit to verify the gate cap
+    const targetId = 'self_attention_transformers';
+    const seededGraph = structuredClone(latestAtlas.activeGraph);
+    const node = seededGraph.nodes.find((n) => n.id === targetId)!;
+    node.status = 'VISITED';
+    node.proficiency = {
+      score: 0.77,
+      stabilityDays: 5,
+      lastReviewed: new Date().toISOString(),
+      evidenceCount: 2,
+      hasCausalExplanation: false,
+    };
+    await store.saveGraphForProfile(latestAtlas.activeProfile.profileId, seededGraph);
+    await act(async () => {
+      await latestAtlas.selectProfile(latestAtlas.activeProfile.profileId);
+    });
+    await flushPromises();
+
+    await act(async () => {
+      latestAtlas.openChallengeForNode(targetId);
+    });
+    await flushPromises();
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    const sendButton = container.querySelector('button[aria-label="Send response"]') as HTMLButtonElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(textarea, 'Option B');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton.click();
+    });
+    await flushPromises();
+
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    )!;
+    await act(async () => {
+      evalButton.click();
+    });
+    await flushPromises();
+
+    const afterNode = latestAtlas.activeGraph.nodes.find((n) => n.id === targetId)!;
+    expect(afterNode.proficiency.hasCausalExplanation).toBe(false);
+    expect(afterNode.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(container.textContent).toContain('Mastery Gate Active');
+  });
+
+  it('lazily embeds missing nodes via Web Worker, projects free-form Explore Topic queries, caches vectors in storage, and strips them on export', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    const mockEmbedder: EmbedderClient = {
+      isSupported: true,
+      async warmup() {},
+      async embedBatch(items, onProgress) {
+        const out: Record<string, number[]> = {};
+        items.forEach((item, index) => {
+          out[item.id] = [1, 0, 0];
+          onProgress?.({
+            stage: 'embedding',
+            progress: Math.round(((index + 1) / items.length) * 100),
+            completed: index + 1,
+            total: items.length,
+          });
+        });
+        return out;
+      },
+      async embedSingle(text) {
+        // Return orthogonal vector for unrelated frontier topics, close vector for ML topics
+        return text.toLowerCase().includes('byzantine') ? [0, 0, 1] : [0.98, 0.19, 0];
+      },
+      dispose() {},
+    };
+
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          embedder={mockEmbedder}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(6);
+
+    // Lazy background embedder cached vectors into active graph & storage
+    expect(latestAtlas.embedderStatus.state).toBe('ready');
+    expect(latestAtlas.activeGraph.nodes.every((n) => n.embedding?.length === 3)).toBe(true);
+
+    // Submit a distant free-form topic through ExploreTopicBar
+    const input = container.querySelector('input[aria-label="Explore topic input"]') as HTMLInputElement;
+    const form = container.querySelector('form[aria-label="Explore any topic"]') as HTMLFormElement;
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    await act(async () => {
+      setInputValue?.call(input, 'Byzantine Mosaic Art');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushPromises(6);
+
+    const addedNode = latestAtlas.activeGraph.nodes.find((n) => n.label === 'Byzantine Mosaic Art');
+    expect(addedNode).toBeDefined();
+    expect(addedNode?.embedding).toEqual([0, 0, 1]);
+    expect(latestAtlas.selectedNodeId).toBe(addedNode?.id);
+    expect(latestAtlas.selectedMetrics?.recommendedMode).toBe('FRONTIER');
+
+    // Persisted in storage WITH embeddings, yet exported .json strips embeddings!
+    const persisted = await store.getGraphForProfile(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+    );
+    expect(persisted?.nodes.find((n) => n.id === addedNode?.id)?.embedding).toEqual([0, 0, 1]);
+
+    const exportedJson = latestAtlas.exportActiveCartridgeJson();
+    expect(exportedJson).not.toContain('"embedding"');
+  });
+});

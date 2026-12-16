@@ -1,4 +1,11 @@
-import type { CartographerDiff, KnowledgeNode, ProficiencyState } from '../schema';
+import type {
+  CandidateNode,
+  CartographerDiff,
+  KnowledgeEdge,
+  KnowledgeGraph,
+  KnowledgeNode,
+  ProficiencyState,
+} from '../schema';
 
 export const RETENTION_REVIEW_THRESHOLD = 0.8;
 export const MASTERY_THRESHOLD = 0.8;
@@ -155,4 +162,117 @@ export function applyCartographerDiff(
     },
     misconceptions: mergedMisconceptions,
   };
+}
+
+export const DEFAULT_CANDIDATE_EDGE_WEIGHT = 0.72;
+
+/**
+ * Pure helper that appends proposed adjacent CandidateNodes as UNVISITED nodes
+ * connected to `targetNodeId`, deduplicating against existing node IDs and edges.
+ */
+export function addCandidateNodesToGraph(
+  graph: KnowledgeGraph,
+  targetNodeId: string,
+  candidates: readonly CandidateNode[],
+): KnowledgeGraph {
+  const targetNode = graph.nodes.find((node) => node.id === targetNodeId);
+  if (!targetNode || candidates.length === 0) {
+    return graph;
+  }
+
+  const existingIds = new Set(graph.nodes.map((node) => node.id));
+  const nextNodes: KnowledgeNode[] = [...graph.nodes];
+  const nextEdges: KnowledgeEdge[] = [...graph.edges];
+
+  const hasEdge = (a: string, b: string) =>
+    nextEdges.some(
+      (edge) =>
+        (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
+    );
+
+  for (const candidate of candidates) {
+    const cleanId = candidate.id.trim();
+    if (!cleanId) continue;
+
+    if (!existingIds.has(cleanId)) {
+      existingIds.add(cleanId);
+      nextNodes.push({
+        id: cleanId,
+        label: candidate.label.trim(),
+        summary: candidate.summary.trim(),
+        ...(candidate.domain ?? targetNode.domain
+          ? { domain: candidate.domain ?? targetNode.domain }
+          : {}),
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        misconceptions: [],
+      });
+    }
+
+    if (cleanId !== targetNodeId && !hasEdge(targetNodeId, cleanId)) {
+      nextEdges.push({
+        source: targetNodeId,
+        target: cleanId,
+        relation: candidate.relationToTarget,
+        weight: DEFAULT_CANDIDATE_EDGE_WEIGHT,
+      });
+    }
+  }
+
+  return {
+    ...graph,
+    nodes: nextNodes,
+    edges: nextEdges,
+  };
+}
+
+export type ApplyGraphDiffOptions = {
+  now?: Date;
+  acceptedCandidateIds?: readonly string[];
+};
+
+/**
+ * Deterministically applies a CartographerDiff to a KnowledgeGraph:
+ * updates the target node via `applyCartographerDiff` and optionally adds
+ * selected `proposedAdjacentNodes` onto the frontier.
+ */
+export function applyCartographerDiffToGraph(
+  graph: KnowledgeGraph,
+  diff: CartographerDiff,
+  options?: ApplyGraphDiffOptions,
+): KnowledgeGraph {
+  const now = options?.now ?? new Date();
+  let matched = false;
+
+  const updatedNodes = graph.nodes.map((node) => {
+    if (node.id !== diff.targetNodeId) return node;
+    matched = true;
+    return applyCartographerDiff(node, diff, now);
+  });
+
+  if (!matched) {
+    throw new Error(`Target node "${diff.targetNodeId}" not found in graph "${graph.id}".`);
+  }
+
+  const graphWithUpdatedNode: KnowledgeGraph = {
+    ...graph,
+    nodes: updatedNodes,
+  };
+
+  if (!options?.acceptedCandidateIds || options.acceptedCandidateIds.length === 0) {
+    return graphWithUpdatedNode;
+  }
+
+  const acceptedSet = new Set(options.acceptedCandidateIds);
+  const selectedCandidates = diff.proposedAdjacentNodes.filter((candidate) =>
+    acceptedSet.has(candidate.id),
+  );
+
+  return addCandidateNodesToGraph(graphWithUpdatedNode, diff.targetNodeId, selectedCandidates);
 }

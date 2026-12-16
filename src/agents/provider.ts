@@ -1,0 +1,164 @@
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createOpenAI } from '@ai-sdk/openai';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import type { LanguageModel } from 'ai';
+import { DEFAULT_PROVIDER_MODELS, type ProviderId } from '../schema';
+
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+
+/**
+ * Required by Anthropic's API when calling directly from a browser SPA with BYOK.
+ */
+export const ANTHROPIC_BROWSER_HEADERS = {
+  'anthropic-dangerous-direct-browser-access': 'true',
+} as const;
+
+export type ProviderCatalogEntry = {
+  id: ProviderId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  requiresApiKey: boolean;
+  defaultModel: string;
+  suggestedModels: readonly string[];
+  keyPlaceholder: string;
+  docsHint: string;
+};
+
+export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
+  mock: {
+    id: 'mock',
+    label: 'Built-in Mock (Offline)',
+    shortLabel: 'Mock',
+    description:
+      'Free offline Socratic tutor and deterministic Cartographer evaluator. No API key required.',
+    requiresApiKey: false,
+    defaultModel: DEFAULT_PROVIDER_MODELS.mock,
+    suggestedModels: [DEFAULT_PROVIDER_MODELS.mock],
+    keyPlaceholder: 'No API key required',
+    docsHint: 'Ideal for offline exploration, demos, and testing.',
+  },
+  google: {
+    id: 'google',
+    label: 'Google Gemini',
+    shortLabel: 'Gemini',
+    description: 'Direct browser calls to Google AI Studio Gemini models via BYOK.',
+    requiresApiKey: true,
+    defaultModel: DEFAULT_PROVIDER_MODELS.google,
+    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    keyPlaceholder: 'AIza...',
+    docsHint: 'Create a key in Google AI Studio. Stored only in localStorage.',
+  },
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    shortLabel: 'OpenRouter',
+    description: 'Browser-friendly unified gateway to Claude, GPT, Gemini, and open models.',
+    requiresApiKey: true,
+    defaultModel: DEFAULT_PROVIDER_MODELS.openrouter,
+    suggestedModels: [
+      'anthropic/claude-3.5-sonnet',
+      'openai/gpt-4o-mini',
+      'google/gemini-2.5-flash',
+    ],
+    keyPlaceholder: 'sk-or-v1-...',
+    docsHint: 'OpenRouter supports CORS out of the box for client-only SPAs.',
+  },
+  openai: {
+    id: 'openai',
+    label: 'OpenAI',
+    shortLabel: 'OpenAI',
+    description: 'Direct browser calls to OpenAI chat models using your API key.',
+    requiresApiKey: true,
+    defaultModel: DEFAULT_PROVIDER_MODELS.openai,
+    suggestedModels: ['gpt-4o-mini', 'gpt-4o', 'o4-mini'],
+    keyPlaceholder: 'sk-...',
+    docsHint: 'Stored strictly in browser localStorage; never exported in cartridges.',
+  },
+  anthropic: {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    shortLabel: 'Claude',
+    description:
+      'Direct browser calls to Anthropic Claude with anthropic-dangerous-direct-browser-access.',
+    requiresApiKey: true,
+    defaultModel: DEFAULT_PROVIDER_MODELS.anthropic,
+    suggestedModels: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+    keyPlaceholder: 'sk-ant-...',
+    docsHint: 'Sends the required Anthropic direct-browser-access header automatically.',
+  },
+};
+
+export const PROVIDER_LIST: readonly ProviderCatalogEntry[] = [
+  PROVIDER_CATALOG.mock,
+  PROVIDER_CATALOG.google,
+  PROVIDER_CATALOG.openrouter,
+  PROVIDER_CATALOG.openai,
+  PROVIDER_CATALOG.anthropic,
+];
+
+export class MissingApiKeyError extends Error {
+  readonly providerId: ProviderId;
+
+  constructor(providerId: ProviderId) {
+    const label = PROVIDER_CATALOG[providerId].label;
+    super(`API key required for ${label}. Add your BYOK key in Provider Settings or switch to Mock mode.`);
+    this.name = 'MissingApiKeyError';
+    this.providerId = providerId;
+  }
+}
+
+export type CreateLanguageModelOptions = {
+  providerId: Exclude<ProviderId, 'mock'>;
+  modelId?: string;
+  apiKey?: string | null;
+};
+
+/**
+ * Instantiates a browser-compatible Vercel AI SDK LanguageModel for the chosen BYOK provider.
+ */
+export function createLanguageModel({
+  providerId,
+  modelId,
+  apiKey,
+}: CreateLanguageModelOptions): LanguageModel {
+  const trimmedKey = apiKey?.trim() ?? '';
+  if (!trimmedKey) {
+    throw new MissingApiKeyError(providerId);
+  }
+
+  const resolvedModel = modelId?.trim() || PROVIDER_CATALOG[providerId].defaultModel;
+
+  switch (providerId) {
+    case 'google': {
+      const google = createGoogleGenerativeAI({ apiKey: trimmedKey });
+      return google(resolvedModel);
+    }
+    case 'openrouter': {
+      const openrouter = createOpenAICompatible({
+        name: 'openrouter',
+        baseURL: OPENROUTER_BASE_URL,
+        apiKey: trimmedKey,
+        headers: {
+          'HTTP-Referer': 'https://epistemic-atlas.local',
+          'X-Title': 'Epistemic Atlas',
+        },
+      });
+      return openrouter.chatModel(resolvedModel);
+    }
+    case 'openai': {
+      const openai = createOpenAI({ apiKey: trimmedKey });
+      return openai(resolvedModel);
+    }
+    case 'anthropic': {
+      const anthropic = createAnthropic({
+        apiKey: trimmedKey,
+        headers: {
+          ...ANTHROPIC_BROWSER_HEADERS,
+        },
+      });
+      return anthropic(resolvedModel);
+    }
+  }
+}

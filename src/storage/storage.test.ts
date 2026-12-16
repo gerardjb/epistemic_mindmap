@@ -1,0 +1,189 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import rawStarterSeeds from '../data/starter-seeds.json';
+import {
+  CURRENT_SCHEMA_VERSION,
+  StarterCatalogSchema,
+  type KnowledgeGraph,
+} from '../schema';
+import {
+  clearAllByokApiKeys,
+  clearByokApiKey,
+  createAtlasStore,
+  exportCartridgeJson,
+  getByokApiKey,
+  getProviderSettings,
+  importCartridgeJson,
+  listConfiguredByokProviders,
+  saveProviderSettings,
+  setByokApiKey,
+} from './index';
+
+const STARTER_CARTRIDGES = StarterCatalogSchema.parse(rawStarterSeeds).cartridges;
+
+describe('BYOK localStorage key store & provider settings', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('stores, reads, lists, and clears BYOK API keys exclusively in localStorage', () => {
+    expect(getByokApiKey('mock')).toBeNull();
+    expect(getByokApiKey('google')).toBeNull();
+    expect(listConfiguredByokProviders()).toEqual({
+      google: false,
+      openrouter: false,
+      openai: false,
+      anthropic: false,
+    });
+
+    setByokApiKey('google', '  AIza-secret-test-key  ');
+    setByokApiKey('anthropic', 'sk-ant-secret-key');
+
+    expect(getByokApiKey('google')).toBe('AIza-secret-test-key');
+    expect(getByokApiKey('anthropic')).toBe('sk-ant-secret-key');
+    expect(listConfiguredByokProviders()).toEqual({
+      google: true,
+      openrouter: false,
+      openai: false,
+      anthropic: true,
+    });
+
+    clearByokApiKey('google');
+    expect(getByokApiKey('google')).toBeNull();
+    expect(getByokApiKey('anthropic')).toBe('sk-ant-secret-key');
+
+    clearAllByokApiKeys();
+    expect(getByokApiKey('anthropic')).toBeNull();
+  });
+
+  it('persists non-secret provider settings with Mock default', () => {
+    const initial = getProviderSettings();
+    expect(initial.activeProvider).toBe('mock');
+
+    const saved = saveProviderSettings({
+      ...initial,
+      activeProvider: 'openrouter',
+      models: {
+        ...initial.models,
+        openrouter: 'openai/gpt-4o-mini',
+      },
+    });
+    expect(saved.activeProvider).toBe('openrouter');
+    expect(getProviderSettings().activeProvider).toBe('openrouter');
+    expect(getProviderSettings().models.openrouter).toBe('openai/gpt-4o-mini');
+  });
+});
+
+describe('Profile-scoped AtlasPersistenceStore', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('seeds default profiles once and isolates graph mutations per profileId', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    const seeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
+
+    expect(seeded.profiles).toHaveLength(2);
+    const adultProfile = seeded.profiles[0]!;
+    const kidsProfile = seeded.profiles[1]!;
+
+    // Save a modified graph with the SAME graph ID under both profiles to verify namespace isolation.
+    const sharedGraphId = STARTER_CARTRIDGES[0]!.id;
+    const adultVersion: KnowledgeGraph = {
+      ...structuredClone(STARTER_CARTRIDGES[0]!),
+      title: 'Adult Progress Copy',
+    };
+    const kidsVersion: KnowledgeGraph = {
+      ...structuredClone(STARTER_CARTRIDGES[0]!),
+      title: 'Kids Isolated Copy',
+    };
+
+    await store.saveGraphForProfile(adultProfile.profileId, adultVersion);
+    await store.saveGraphForProfile(kidsProfile.profileId, kidsVersion);
+
+    const loadedAdult = await store.getGraphForProfile(adultProfile.profileId, sharedGraphId);
+    const loadedKids = await store.getGraphForProfile(kidsProfile.profileId, sharedGraphId);
+
+    expect(loadedAdult?.title).toBe('Adult Progress Copy');
+    expect(loadedKids?.title).toBe('Kids Isolated Copy');
+
+    // Re-running ensureSeededProfiles must NOT overwrite existing persisted progress.
+    const reseeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
+    expect(reseeded.profiles).toHaveLength(2);
+    const persistedAdult = await store.getGraphForProfile(adultProfile.profileId, sharedGraphId);
+    expect(persistedAdult?.title).toBe('Adult Progress Copy');
+  });
+
+  it('deletes only the target profile graphs and session records', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    const seeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
+    const [p1, p2] = seeded.profiles;
+    expect(p1).toBeDefined();
+    expect(p2).toBeDefined();
+
+    await store.saveSessionRecord({
+      id: 'sess_1',
+      profileId: p1!.profileId,
+      graphId: p1!.activeGraphId,
+      targetNodeId: 'bayesian_inference',
+      mode: 'REVIEW',
+      providerId: 'mock',
+      messages: [
+        { role: 'user', content: 'Because priors weight likelihoods.', timestamp: '2026-12-10T15:00:00Z' },
+      ],
+      diff: {
+        targetNodeId: 'bayesian_inference',
+        reasoningQuality: 3,
+        demonstratedCausalReasoning: true,
+        usedMultipleChoiceOnly: false,
+        evidenceSummary: 'Good causal recall.',
+        misconceptionsDetected: [],
+        resolvedMisconceptions: [],
+        proposedAdjacentNodes: [],
+      },
+      completedAt: '2026-12-10T15:01:00Z',
+    });
+
+    await store.deleteProfile(p1!.profileId);
+
+    expect(await store.getProfile(p1!.profileId)).toBeUndefined();
+    expect(await store.listGraphsForProfile(p1!.profileId)).toHaveLength(0);
+    expect(
+      await store.listSessionsForNode(p1!.profileId, p1!.activeGraphId, 'bayesian_inference'),
+    ).toHaveLength(0);
+    expect(await store.getProfile(p2!.profileId)).toBeDefined();
+    expect((await store.listGraphsForProfile(p2!.profileId)).length).toBeGreaterThan(0);
+  });
+});
+
+describe('Stripped .json cartridge export/import', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('strips 384-dim embeddings by default and never leaks BYOK API keys', () => {
+    const secretKey = 'sk-super-secret-byok-key-9999';
+    setByokApiKey('openai', secretKey);
+    setByokApiKey('anthropic', 'sk-ant-another-secret');
+
+    const graphWithEmbeddings: KnowledgeGraph = {
+      ...structuredClone(STARTER_CARTRIDGES[0]!),
+      nodes: STARTER_CARTRIDGES[0]!.nodes.map((node) => ({
+        ...node,
+        embedding: Array.from({ length: 384 }, () => 0.05),
+      })),
+    };
+
+    const exported = exportCartridgeJson(graphWithEmbeddings, {
+      exportedAt: '2026-12-10T15:30:00Z',
+    });
+
+    expect(exported).not.toContain('"embedding"');
+    expect(exported).not.toContain(secretKey);
+    expect(exported).not.toContain('sk-ant-another-secret');
+
+    const imported = importCartridgeJson(exported);
+    expect(imported.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+    expect(imported.nodes.every((n) => n.embedding === undefined)).toBe(true);
+    expect(imported.nodes).toHaveLength(graphWithEmbeddings.nodes.length);
+  });
+});

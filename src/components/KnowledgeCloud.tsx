@@ -150,8 +150,31 @@ export function KnowledgeCloud({
     height: 600,
   });
   const hoveredIdRef = useRef<string | null>(null);
+  const positionCacheRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const lastGraphIdRef = useRef<string>(graph.id);
+  const latestGraphRef = useRef<KnowledgeGraph>(graph);
+  latestGraphRef.current = graph;
 
   const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+
+  const nodeById = useMemo<Map<string, KnowledgeNode>>(() => {
+    const map = new Map<string, KnowledgeNode>();
+    for (const node of graph.nodes) {
+      map.set(node.id, node);
+    }
+    return map;
+  }, [graph.nodes]);
+
+  // Only rebuild ForceGraph2D's `graphData` when the graph identity or topology
+  // (node IDs / edge structure) changes. Session completions update proficiency/metrics
+  // in place without restarting the force simulation or shifting the camera.
+  const topologyKey = useMemo(() => {
+    const nodeKey = graph.nodes.map((n) => n.id).join(',');
+    const edgeKey = graph.edges
+      .map((e) => `${e.source}->${e.target}:${e.relation}:${e.weight}`)
+      .join(',');
+    return `${graph.id}|${nodeKey}|${edgeKey}`;
+  }, [graph.edges, graph.id, graph.nodes]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -174,23 +197,31 @@ export function KnowledgeCloud({
   }, []);
 
   const graphData = useMemo<{ nodes: ForceCloudNode[]; links: ForceCloudLink[] }>(() => {
-    const nodes: ForceCloudNode[] = graph.nodes.map((node) => {
-      const metrics = nodeMetrics.get(node.id) ?? {
+    const currentGraph = latestGraphRef.current;
+    if (lastGraphIdRef.current !== currentGraph.id) {
+      positionCacheRef.current.clear();
+      lastGraphIdRef.current = currentGraph.id;
+    }
+
+    const nodes: ForceCloudNode[] = currentGraph.nodes.map((node) => {
+      const metrics: ComputedNodeMetrics = {
         nodeId: node.id,
         retentionProbability: 0,
         needsReview: false,
         semanticDistance: 1,
-        recommendedMode: 'FRONTIER' as const,
-        visualCategory: 'UNVISITED_FRONTIER' as const,
+        recommendedMode: 'FRONTIER',
+        visualCategory: 'UNVISITED_FRONTIER',
         anchorNodes: [],
       };
+      const cachedPos = positionCacheRef.current.get(node.id);
       return {
         ...node,
         metrics,
+        ...(cachedPos ? { x: cachedPos.x, y: cachedPos.y } : {}),
       };
     });
 
-    const links: ForceCloudLink[] = graph.edges.map((edge) => ({
+    const links: ForceCloudLink[] = currentGraph.edges.map((edge) => ({
       source: edge.source,
       target: edge.target,
       relation: edge.relation,
@@ -198,9 +229,10 @@ export function KnowledgeCloud({
     }));
 
     return { nodes, links };
-  }, [graph, nodeMetrics]);
+    // Intentionally keyed by `topologyKey` so proficiency-only updates do not rebuild graphData.
+  }, [topologyKey]);
 
-  // Configure link force distances & charge repulsion when graph switches.
+  // Configure link force distances & charge repulsion when graph topology changes.
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
@@ -214,12 +246,19 @@ export function KnowledgeCloud({
       chargeForce.strength(-280);
     }
     fg.d3ReheatSimulation();
+  }, [graphData]);
+
+  // Auto-fit camera ONLY on initial load or when switching to a different graph/profile,
+  // never when completing a session or updating nodes on the current graph.
+  useEffect(() => {
+    const fg = fgRef.current;
+    if (!fg) return;
 
     const fitTimer = window.setTimeout(() => {
       fg.zoomToFit(450, 110);
     }, 320);
     return () => window.clearTimeout(fitTimer);
-  }, [graphData]);
+  }, [graph.id]);
 
   // Expose debug state hook for canvas verification (AGENTS.md Section 6.4).
   useEffect(() => {
@@ -233,17 +272,19 @@ export function KnowledgeCloud({
       };
 
       const debugNodes = graphData.nodes.map((node) => {
-        categories[node.metrics.visualCategory] += 1;
+        const liveNode = nodeById.get(node.id) ?? node;
+        const liveMetrics = nodeMetrics.get(node.id) ?? node.metrics;
+        categories[liveMetrics.visualCategory] += 1;
         return {
-          id: node.id,
-          label: node.label,
-          status: node.status,
-          visualCategory: node.metrics.visualCategory,
-          score: node.proficiency.score,
-          retentionProbability: node.metrics.retentionProbability,
-          needsReview: node.metrics.needsReview,
-          semanticDistance: node.metrics.semanticDistance,
-          recommendedMode: node.metrics.recommendedMode,
+          id: liveNode.id,
+          label: liveNode.label,
+          status: liveNode.status,
+          visualCategory: liveMetrics.visualCategory,
+          score: liveNode.proficiency.score,
+          retentionProbability: liveMetrics.retentionProbability,
+          needsReview: liveMetrics.needsReview,
+          semanticDistance: liveMetrics.semanticDistance,
+          recommendedMode: liveMetrics.recommendedMode,
           x: typeof node.x === 'number' ? Math.round(node.x) : null,
           y: typeof node.y === 'number' ? Math.round(node.y) : null,
         };
@@ -264,19 +305,21 @@ export function KnowledgeCloud({
     syncDebug();
     const timer = window.setTimeout(syncDebug, 600);
     return () => window.clearTimeout(timer);
-  }, [graph.id, graphData, onSelectNode, selectedNodeId, theme]);
+  }, [graph.id, graphData, nodeById, nodeMetrics, onSelectNode, selectedNodeId, theme]);
 
   const drawNode = useCallback(
     (node: ForceCloudNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const x = node.x ?? 0;
       const y = node.y ?? 0;
-      const category = node.metrics.visualCategory;
-      const isSelected = node.id === selectedNodeId;
-      const isHovered = node.id === hoveredIdRef.current;
+      const liveNode = nodeById.get(node.id) ?? node;
+      const liveMetrics = nodeMetrics.get(node.id) ?? node.metrics;
+      const category = liveMetrics.visualCategory;
+      const isSelected = liveNode.id === selectedNodeId;
+      const isHovered = liveNode.id === hoveredIdRef.current;
 
       const baseRadius =
-        node.status === 'VISITED'
-          ? 7.5 + node.proficiency.score * 4.5
+        liveNode.status === 'VISITED'
+          ? 7.5 + liveNode.proficiency.score * 4.5
           : category === 'UNVISITED_SCAFFOLD'
             ? 8
             : 6.5;
@@ -304,7 +347,7 @@ export function KnowledgeCloud({
       }
 
       // 3. Node core & visual state encoding
-      if (node.status === 'VISITED') {
+      if (liveNode.status === 'VISITED') {
         // Core fill
         ctx.beginPath();
         ctx.arc(x, y, baseRadius - 1.6, 0, Math.PI * 2, false);
@@ -325,7 +368,7 @@ export function KnowledgeCloud({
 
         // Solid proficiency progress arc (starts at 12 o'clock)
         const startAngle = -Math.PI / 2;
-        const endAngle = startAngle + Math.PI * 2 * Math.max(0.05, node.proficiency.score);
+        const endAngle = startAngle + Math.PI * 2 * Math.max(0.05, liveNode.proficiency.score);
         ctx.beginPath();
         ctx.arc(x, y, baseRadius + 1.2, startAngle, endAngle, false);
         ctx.lineWidth = 2.6;
@@ -355,7 +398,7 @@ export function KnowledgeCloud({
       // 4. Label pill below node
       const fontSize = Math.max(10, Math.min(13, 12 / Math.sqrt(Math.max(globalScale, 0.45))));
       ctx.font = `${isSelected ? '600' : '500'} ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
-      const label = node.label;
+      const label = liveNode.label;
       const textWidth = ctx.measureText(label).width;
       const padX = 4;
       const padY = 2;
@@ -368,23 +411,24 @@ export function KnowledgeCloud({
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = node.status === 'VISITED' ? palette.labelText : palette.labelMutedText;
+      ctx.fillStyle = liveNode.status === 'VISITED' ? palette.labelText : palette.labelMutedText;
       ctx.fillText(label, x, labelY + padY);
     },
-    [palette, selectedNodeId],
+    [nodeById, nodeMetrics, palette, selectedNodeId],
   );
 
   const paintPointerArea = useCallback(
     (node: ForceCloudNode, paintColor: string, ctx: CanvasRenderingContext2D) => {
       const x = node.x ?? 0;
       const y = node.y ?? 0;
-      const hitRadius = node.status === 'VISITED' ? 16 : 13;
+      const liveNode = nodeById.get(node.id) ?? node;
+      const hitRadius = liveNode.status === 'VISITED' ? 16 : 13;
       ctx.beginPath();
       ctx.arc(x, y, hitRadius, 0, Math.PI * 2, false);
       ctx.fillStyle = paintColor;
       ctx.fill();
     },
-    [],
+    [nodeById],
   );
 
   const handleZoomIn = () => {
@@ -433,6 +477,11 @@ export function KnowledgeCloud({
         }}
         onBackgroundClick={() => onSelectNode(null)}
         onEngineStop={() => {
+          for (const n of graphData.nodes) {
+            if (typeof n.x === 'number' && typeof n.y === 'number') {
+              positionCacheRef.current.set(n.id, { x: n.x, y: n.y });
+            }
+          }
           if (window.__EPISTEMIC_DEBUG__) {
             for (const n of graphData.nodes) {
               const entry = window.__EPISTEMIC_DEBUG__.nodes.find((d) => d.id === n.id);

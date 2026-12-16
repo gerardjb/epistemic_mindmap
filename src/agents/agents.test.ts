@@ -1,0 +1,216 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CartographerDiffSchema,
+  SessionContextSchema,
+  type AudienceLevel,
+  type ChatMessage,
+  type SessionContext,
+} from '../schema';
+import {
+  ANTHROPIC_BROWSER_HEADERS,
+  MissingApiKeyError,
+  buildFrontierSystemPrompt,
+  buildReviewSystemPrompt,
+  buildScaffoldSystemPrompt,
+  buildSystemPromptForMode,
+  createLanguageModel,
+  evaluateSessionTranscript,
+  streamTutorTurn,
+} from './index';
+
+function makeContext(overrides?: Partial<SessionContext>): SessionContext {
+  return SessionContextSchema.parse({
+    targetNode: {
+      id: 'self_attention_transformers',
+      label: 'Self-Attention & Transformers',
+      summary: 'Routing information across sequence tokens using query-key-value projections.',
+      currentProficiency: 0,
+      semanticDistanceFromFrontier: 0.24,
+      retentionProbability: 0.68,
+      existingMisconceptions: ['confusing query and value roles'],
+    },
+    anchorNodes: [
+      {
+        id: 'linear_algebra_vectors',
+        label: 'Linear Algebra & Vector Spaces',
+        summary: 'Vectors, matrices, dot products, and projections.',
+        proficiency: 0.9,
+      },
+      {
+        id: 'backpropagation',
+        label: 'Backpropagation & Chain Rule',
+        summary: 'Reverse-mode automatic differentiation across layers.',
+        proficiency: 0.84,
+      },
+    ],
+    sessionMode: 'SCAFFOLD',
+    pedagogicalConstraints: {
+      audienceLevel: 'adult_expert',
+      socraticStrict: true,
+      maxTurnsBeforeDiagnostic: 4,
+    },
+    ...overrides,
+  });
+}
+
+describe('Mode-specific Socratic prompt builders', () => {
+  it('enforces socraticStrict and injects anchor nodes in SCAFFOLD mode', () => {
+    const context = makeContext({ sessionMode: 'SCAFFOLD' });
+    const prompt = buildScaffoldSystemPrompt(context);
+
+    expect(prompt).toContain('SCAFFOLD');
+    expect(prompt).toContain('Linear Algebra & Vector Spaces');
+    expect(prompt).toContain('90%');
+    expect(prompt).toContain('NEVER hand over direct terminal answers');
+    expect(prompt).toContain('causal reasoning');
+  });
+
+  it('builds active-recall prompt with misconceptions and retention in REVIEW mode', () => {
+    const context = makeContext({ sessionMode: 'REVIEW' });
+    const prompt = buildReviewSystemPrompt(context);
+
+    expect(prompt).toContain('REVIEW');
+    expect(prompt).toContain('active-recall');
+    expect(prompt).toContain('minimal hints');
+    expect(prompt).toContain('confusing query and value roles');
+    expect(prompt).toContain('68%');
+  });
+
+  it('builds adaptive multi-turn diagnostic prompt in FRONTIER mode', () => {
+    const context = makeContext({
+      sessionMode: 'FRONTIER',
+      anchorNodes: [],
+      pedagogicalConstraints: {
+        audienceLevel: 'adult_general',
+        socraticStrict: true,
+        maxTurnsBeforeDiagnostic: 4,
+      },
+    });
+    const prompt = buildFrontierSystemPrompt(context);
+
+    expect(prompt).toContain('FRONTIER');
+    expect(prompt).toContain('4-turn adaptive diagnostic');
+    expect(prompt).toContain('Turn 1');
+    expect(prompt).toContain('Turn 4');
+  });
+
+  it('calibrates vocabulary register across all 4 audience levels', () => {
+    const levels: AudienceLevel[] = [
+      'child_elementary',
+      'youth_middle_high',
+      'adult_general',
+      'adult_expert',
+    ];
+    for (const audienceLevel of levels) {
+      const prompt = buildSystemPromptForMode(
+        makeContext({
+          pedagogicalConstraints: {
+            audienceLevel,
+            socraticStrict: true,
+            maxTurnsBeforeDiagnostic: 4,
+          },
+        }),
+      );
+      expect(prompt).toContain(audienceLevel);
+    }
+  });
+});
+
+describe('Multi-provider BYOK adapter', () => {
+  it('enforces Anthropic direct-browser-access header constant', () => {
+    expect(ANTHROPIC_BROWSER_HEADERS['anthropic-dangerous-direct-browser-access']).toBe('true');
+  });
+
+  it('throws MissingApiKeyError when live provider API key is missing', () => {
+    for (const providerId of ['google', 'openrouter', 'openai', 'anthropic'] as const) {
+      expect(() =>
+        createLanguageModel({
+          providerId,
+          apiKey: '   ',
+        }),
+      ).toThrow(MissingApiKeyError);
+    }
+  });
+
+  it('instantiates language models for all four BYOK browser providers', () => {
+    const googleModel = createLanguageModel({ providerId: 'google', apiKey: 'AIza-test' });
+    const openRouterModel = createLanguageModel({ providerId: 'openrouter', apiKey: 'sk-or-test' });
+    const openAiModel = createLanguageModel({ providerId: 'openai', apiKey: 'sk-test' });
+    const anthropicModel = createLanguageModel({ providerId: 'anthropic', apiKey: 'sk-ant-test' });
+
+    expect(googleModel).toBeTruthy();
+    expect(openRouterModel).toBeTruthy();
+    expect(openAiModel).toBeTruthy();
+    expect(anthropicModel).toBeTruthy();
+  });
+});
+
+describe('Built-in Mock streaming tutor & Cartographer evaluator', () => {
+  it('streams chunks via onToken and references injected anchors in SCAFFOLD mode', async () => {
+    const context = makeContext({ sessionMode: 'SCAFFOLD' });
+    const chunks: string[] = [];
+
+    const reply = await streamTutorTurn({
+      context,
+      messages: [],
+      providerId: 'mock',
+      mockChunkDelayMs: 0,
+      onToken: (chunk) => chunks.push(chunk),
+    });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join('')).toBe(reply);
+    expect(reply).toContain('Linear Algebra & Vector Spaces');
+    expect(reply).toContain('Self-Attention & Transformers');
+  });
+
+  it('emits valid CartographerDiff with causal credit and adjacent nodes for strong causal reasoning', async () => {
+    const context = makeContext({ sessionMode: 'SCAFFOLD' });
+    const messages: ChatMessage[] = [
+      {
+        role: 'assistant',
+        content: 'How does scaled dot-product attention build on vector dot products?',
+        timestamp: '2026-12-10T15:00:00Z',
+      },
+      {
+        role: 'user',
+        content:
+          'Because dot products measure alignment between query and key vectors, dividing by the square root of dimension prevents softmax saturation so gradients stay well-behaved and values are weighted selectively.',
+        timestamp: '2026-12-10T15:01:00Z',
+      },
+    ];
+
+    const diff = await evaluateSessionTranscript({
+      context,
+      messages,
+      existingNodeIds: ['self_attention_transformers', 'linear_algebra_vectors'],
+      providerId: 'mock',
+    });
+
+    expect(() => CartographerDiffSchema.parse(diff)).not.toThrow();
+    expect(diff.targetNodeId).toBe('self_attention_transformers');
+    expect(diff.reasoningQuality).toBeGreaterThanOrEqual(3);
+    expect(diff.demonstratedCausalReasoning).toBe(true);
+    expect(diff.usedMultipleChoiceOnly).toBe(false);
+    expect(diff.proposedAdjacentNodes.length).toBeGreaterThan(0);
+    expect(diff.proposedAdjacentNodes.every((n) => n.id !== 'self_attention_transformers')).toBe(
+      true,
+    );
+  });
+
+  it('flags multiple-choice-only replies without causal reasoning so mastery gate triggers', async () => {
+    const context = makeContext({ sessionMode: 'REVIEW' });
+    const diff = await evaluateSessionTranscript({
+      context,
+      messages: [
+        { role: 'assistant', content: 'Which option is correct and why?', timestamp: '2026-12-10T15:00:00Z' },
+        { role: 'user', content: 'Option B', timestamp: '2026-12-10T15:01:00Z' },
+      ],
+      providerId: 'mock',
+    });
+
+    expect(diff.usedMultipleChoiceOnly).toBe(true);
+    expect(diff.demonstratedCausalReasoning).toBe(false);
+    expect(diff.reasoningQuality).toBe(2);
+  });
+});

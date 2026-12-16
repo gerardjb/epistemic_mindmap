@@ -1,15 +1,32 @@
-import { useEffect, useState } from 'react';
-import { Compass, Moon, Sun } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  Compass,
+  Download,
+  Moon,
+  Settings2,
+  Sun,
+  Upload,
+  X,
+} from 'lucide-react';
+import { ChallengeDrawer } from './components/ChallengeDrawer';
+import { ExploreTopicBar } from './components/ExploreTopicBar';
 import { KnowledgeCloud } from './components/KnowledgeCloud';
 import { NodeInspector } from './components/NodeInspector';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
+import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { applyTheme, getInitialTheme, nextTheme, type Theme } from './services/theme';
 import { useAtlasState } from './services/useAtlasState';
+import { useProviderSettings } from './services/useProviderSettings';
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const {
-    cartridges,
+    profiles,
+    activeProfile,
     activeGraph,
     nodeMetrics,
     summaryStats,
@@ -17,13 +34,62 @@ export function App() {
     selectedNode,
     selectedMetrics,
     selectedSessionContext,
-    selectCartridge,
+    socraticStrict,
+    isChallengeOpen,
+    isExploringTopic,
+    embedderStatus,
+    statusNotice,
+    clearStatusNotice,
+    setSocraticStrict,
+    selectProfile,
     selectNode,
+    openChallengeForNode,
+    closeChallenge,
+    applySessionEvaluation,
+    addProposedCandidatesToGraph,
+    exploreFreeformTopic,
+    exportActiveCartridge,
+    importCartridgeFromJson,
   } = useAtlasState();
+
+  const {
+    settings: providerSettings,
+    configuredKeys,
+    activeProvider,
+    activeProviderMeta,
+    activeModelId,
+    hasActiveApiKey,
+    setActiveProvider,
+    setModelForProvider,
+    saveApiKey,
+    removeApiKey,
+    getApiKey,
+  } = useProviderSettings();
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  const existingNodeIds = useMemo(
+    () => activeGraph.nodes.map((node) => node.id),
+    [activeGraph.nodes],
+  );
+
+  const handleImportFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setImportError(null);
+    try {
+      const text = await file.text();
+      await importCartridgeFromJson(text);
+    } catch (error) {
+      setImportError(
+        error instanceof Error ? `Cartridge import failed: ${error.message}` : 'Invalid cartridge JSON.',
+      );
+    }
+  };
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
@@ -33,7 +99,12 @@ export function App() {
             <Compass className="h-4.5 w-4.5" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold tracking-tight">Epistemic Atlas</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-semibold tracking-tight">Epistemic Atlas</h1>
+              <span className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 md:inline dark:bg-slate-800 dark:text-slate-300">
+                {activeGraph.title}
+              </span>
+            </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {summaryStats.masteredCount} mastered · {summaryStats.reviewDueCount} review due ·{' '}
               {summaryStats.scaffoldCount} scaffold · {summaryStats.frontierCount} frontier
@@ -42,33 +113,107 @@ export function App() {
         </div>
 
         <ProfileSwitcher
-          cartridges={cartridges}
-          activeGraphId={activeGraph.id}
-          onSelectCartridge={selectCartridge}
+          profiles={profiles}
+          activeProfileId={activeProfile.profileId}
+          onSelectProfile={(profileId) => void selectProfile(profileId)}
         />
 
-        <button
-          type="button"
-          onClick={() => setTheme((prev) => nextTheme(prev))}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          aria-label="Toggle light and dark theme"
-        >
-          {theme === 'dark' ? (
-            <>
-              <Sun className="h-3.5 w-3.5 text-amber-400" />
-              <span>Light</span>
-            </>
-          ) : (
-            <>
-              <Moon className="h-3.5 w-3.5 text-indigo-600" />
-              <span>Dark</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={(event) => void handleImportFileChange(event)}
+            className="hidden"
+            aria-label="Import knowledge cartridge JSON"
+          />
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            title="Import a portable .json knowledge cartridge"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Import</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={exportActiveCartridge}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            title="Export stripped .json cartridge (no embeddings or API keys)"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Export</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-xs transition ${
+              hasActiveApiKey
+                ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                : 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/50 dark:bg-amber-950/40 dark:text-amber-300'
+            }`}
+            aria-label="Open AI provider and BYOK settings"
+          >
+            <Settings2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span>{activeProviderMeta.shortLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTheme((prev) => nextTheme(prev))}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            aria-label="Toggle light and dark theme"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5 text-indigo-600" />
+                <span className="hidden sm:inline">Dark</span>
+              </>
+            )}
+          </button>
+        </div>
       </header>
+
+      {(statusNotice || importError) && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 border-b px-4 py-2 text-xs ${
+            importError || statusNotice?.type === 'error'
+              ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/50 dark:text-rose-200'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-200'
+          }`}
+        >
+          <span>{importError ?? statusNotice?.message}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setImportError(null);
+              clearStatusNotice();
+            }}
+            className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative min-w-0 flex-1">
+          <ExploreTopicBar
+            isExploring={isExploringTopic}
+            embedderStatus={embedderStatus}
+            onExploreTopic={(topic) => exploreFreeformTopic(topic)}
+          />
           <KnowledgeCloud
             graph={activeGraph}
             nodeMetrics={nodeMetrics}
@@ -78,15 +223,44 @@ export function App() {
           />
         </div>
 
-        {selectedNode && selectedMetrics && selectedSessionContext && (
+        {selectedNode && selectedMetrics && selectedSessionContext && !isChallengeOpen && (
           <NodeInspector
             node={selectedNode}
             metrics={selectedMetrics}
             sessionContext={selectedSessionContext}
+            onStartSession={() => openChallengeForNode(selectedNode.id)}
             onClose={() => selectNode(null)}
           />
         )}
+
+        {selectedNode && selectedSessionContext && isChallengeOpen && (
+          <ChallengeDrawer
+            sessionContext={selectedSessionContext}
+            existingNodeIds={existingNodeIds}
+            providerId={activeProvider}
+            modelId={activeModelId}
+            apiKey={getApiKey(activeProvider)}
+            onCommitEvaluation={applySessionEvaluation}
+            onAddCandidates={addProposedCandidatesToGraph}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onClose={closeChallenge}
+          />
+        )}
       </main>
+
+      <ProviderSettingsModal
+        isOpen={isSettingsOpen}
+        settings={providerSettings}
+        configuredKeys={configuredKeys}
+        socraticStrict={socraticStrict}
+        getApiKey={getApiKey}
+        onSelectProvider={setActiveProvider}
+        onChangeModel={setModelForProvider}
+        onSaveApiKey={saveApiKey}
+        onRemoveApiKey={removeApiKey}
+        onToggleSocraticStrict={(strict) => void setSocraticStrict(strict)}
+        onClose={() => setIsSettingsOpen(false)}
+      />
     </div>
   );
 }

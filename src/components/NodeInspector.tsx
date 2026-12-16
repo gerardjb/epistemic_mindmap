@@ -34,10 +34,17 @@ export type NodeInspectorProps = {
   node: KnowledgeNode;
   metrics: ComputedNodeMetrics;
   sessionContext: SessionContext;
+  onStartSession: () => void;
   onClose: () => void;
 };
 
-export function NodeInspector({ node, metrics, sessionContext, onClose }: NodeInspectorProps) {
+export function NodeInspector({
+  node,
+  metrics,
+  sessionContext,
+  onStartSession,
+  onClose,
+}: NodeInspectorProps) {
   const modeInfo = MODE_META[metrics.recommendedMode];
   const scorePct = Math.round(node.proficiency.score * 100);
   const retentionPct = Math.round(metrics.retentionProbability * 100);
@@ -181,16 +188,34 @@ export function NodeInspector({ node, metrics, sessionContext, onClose }: NodeIn
             </ul>
           </div>
         )}
+        {/* Existing Misconceptions */}
+        {node.misconceptions.length > 0 && (
+          <div>
+            <h3 className="text-xs font-semibold tracking-wider text-amber-600 uppercase dark:text-amber-400">
+              Active Misconceptions to Probe
+            </h3>
+            <ul className="mt-2 space-y-1.5">
+              {node.misconceptions.map((item) => (
+                <li
+                  key={item}
+                  className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200"
+                >
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       <div className="border-t border-slate-200 p-4 dark:border-slate-800">
         <button
           type="button"
-          disabled
-          className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-indigo-600/80 px-4 py-2.5 text-sm font-medium text-white opacity-80 dark:bg-indigo-500/80"
+          onClick={onStartSession}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
         >
           <Sparkles className="h-4 w-4" />
-          <span>Launch {metrics.recommendedMode} Session (Step 5)</span>
+          <span>Launch {metrics.recommendedMode} Session</span>
         </button>
       </div>
     </aside>

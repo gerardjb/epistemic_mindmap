@@ -1,20 +1,48 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
+  addCandidateNodesToGraph,
+  addFreeformTopicToGraph,
+  applyCartographerDiffToGraph,
+  buildNodeEmbeddingText,
   computeGraphMetrics,
   computeLinkDistancePx,
+  mergeNodeEmbeddingsIntoGraph,
+  type AddFreeformTopicResult,
   type ComputedNodeMetrics,
   type NodeVisualCategory,
 } from '../engine';
 import {
+  ProfileMetadataSchema,
   SessionContextSchema,
+  SessionRecordSchema,
   StarterCatalogSchema,
+  type AudienceLevel,
+  type CandidateNode,
+  type CartographerDiff,
+  type ChatMessage,
   type KnowledgeGraph,
   type KnowledgeNode,
+  type ProfileMetadata,
+  type ProviderId,
   type SessionContext,
+  type SessionMode,
 } from '../schema';
+import {
+  downloadCartridgeFile,
+  exportCartridgeJson,
+  getDefaultAtlasStore,
+  importCartridgeJson,
+  setStoredActiveProfileId,
+  type AtlasPersistenceStore,
+} from '../storage';
+import {
+  getDefaultEmbedderClient,
+  type EmbedderClient,
+  type EmbedderStatus,
+} from './embedderClient';
 
-export type { ComputedNodeMetrics, NodeVisualCategory };
+export type { ComputedNodeMetrics, EmbedderStatus, NodeVisualCategory };
 export { computeLinkDistancePx };
 
 export type AtlasSummaryStats = {
@@ -25,21 +53,279 @@ export type AtlasSummaryStats = {
   frontierCount: number;
 };
 
+export type AtlasStatusNotice = {
+  type: 'success' | 'error';
+  message: string;
+};
+
+export type SessionEvaluationOutcome = {
+  beforeNode: KnowledgeNode;
+  afterNode: KnowledgeNode;
+  updatedGraph: KnowledgeGraph;
+};
+
+export type UseAtlasStateOptions = {
+  store?: AtlasPersistenceStore;
+  embedder?: EmbedderClient;
+  autoEmbedMissing?: boolean;
+};
+
 const VALIDATED_CATALOG = StarterCatalogSchema.parse(rawStarterSeeds);
 
 export function getStarterCartridges(): KnowledgeGraph[] {
   return VALIDATED_CATALOG.cartridges;
 }
 
-export function useAtlasState() {
-  const cartridges = VALIDATED_CATALOG.cartridges;
-  const [activeGraphId, setActiveGraphId] = useState<string>(cartridges[0]!.id);
+function buildFallbackInitialProfiles(): ProfileMetadata[] {
+  const nowIso = new Date().toISOString();
+  return VALIDATED_CATALOG.cartridges.map((cartridge, idx) => {
+    const isYouth =
+      cartridge.defaultAudienceLevel === 'child_elementary' ||
+      cartridge.defaultAudienceLevel === 'youth_middle_high';
+    return ProfileMetadataSchema.parse({
+      profileId: isYouth ? `profile_kids_${idx}` : `profile_adult_${idx}`,
+      name: isYouth ? 'Kids' : idx === 0 ? 'Adult Technical' : `Learner ${idx + 1}`,
+      audienceLevel: cartridge.defaultAudienceLevel,
+      socraticStrict: true,
+      activeGraphId: cartridge.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  });
+}
+
+function isAtlasStore(value: unknown): value is AtlasPersistenceStore {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'ensureSeededProfiles' in value &&
+    typeof (value as AtlasPersistenceStore).ensureSeededProfiles === 'function'
+  );
+}
+
+export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasStateOptions) {
+  const options: UseAtlasStateOptions = isAtlasStore(storeOrOptions)
+    ? { store: storeOrOptions }
+    : (storeOrOptions ?? {});
+
+  const store = useMemo(() => options.store ?? getDefaultAtlasStore(), [options.store]);
+  const embedder = useMemo(() => options.embedder ?? getDefaultEmbedderClient(), [options.embedder]);
+  const autoEmbedMissing = options.autoEmbedMissing ?? true;
+
+  const [profiles, setProfiles] = useState<ProfileMetadata[]>(() => buildFallbackInitialProfiles());
+  const [activeProfileId, setActiveProfileId] = useState<string>(
+    () => buildFallbackInitialProfiles()[0]!.profileId,
+  );
+  const [graphs, setGraphs] = useState<KnowledgeGraph[]>(() => [VALIDATED_CATALOG.cartridges[0]!]);
+  const [activeGraphId, setActiveGraphId] = useState<string>(VALIDATED_CATALOG.cartridges[0]!.id);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [socraticStrict, setSocraticStrict] = useState<boolean>(true);
+  const [isChallengeOpen, setIsChallengeOpen] = useState<boolean>(false);
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const [isExploringTopic, setIsExploringTopic] = useState<boolean>(false);
+  const [statusNotice, setStatusNotice] = useState<AtlasStatusNotice | null>(null);
+  const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus>(() => ({
+    state: embedder.isSupported ? 'idle' : 'unavailable',
+    progress: 0,
+    embeddedCount: 0,
+    totalCount: VALIDATED_CATALOG.cartridges[0]!.nodes.length,
+  }));
+
+  const activeGraphRef = useRef<KnowledgeGraph>(VALIDATED_CATALOG.cartridges[0]!);
+  const activeProfileIdRef = useRef<string>(activeProfileId);
+  const embeddingInFlightKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function hydrate() {
+      try {
+        const seeded = await store.ensureSeededProfiles(VALIDATED_CATALOG.cartridges);
+        if (cancelled) return;
+        setProfiles(seeded.profiles);
+        setActiveProfileId(seeded.activeProfile.profileId);
+        activeProfileIdRef.current = seeded.activeProfile.profileId;
+        setGraphs(seeded.graphs);
+        const targetGraph =
+          seeded.graphs.find((g) => g.id === seeded.activeProfile.activeGraphId) ??
+          seeded.graphs[0]!;
+        setActiveGraphId(targetGraph.id);
+        setIsHydrated(true);
+      } catch (error) {
+        if (cancelled) return;
+        setStatusNotice({
+          type: 'error',
+          message:
+            error instanceof Error
+              ? `Failed to hydrate local IndexedDB storage: ${error.message}`
+              : 'Failed to hydrate local storage.',
+        });
+        setIsHydrated(true);
+      }
+    }
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
+
+  const activeProfile = useMemo<ProfileMetadata>(() => {
+    const resolved = profiles.find((p) => p.profileId === activeProfileId) ?? profiles[0]!;
+    activeProfileIdRef.current = resolved.profileId;
+    return resolved;
+  }, [profiles, activeProfileId]);
 
   const activeGraph = useMemo<KnowledgeGraph>(() => {
-    return cartridges.find((c) => c.id === activeGraphId) ?? cartridges[0]!;
-  }, [cartridges, activeGraphId]);
+    const resolved = graphs.find((g) => g.id === activeGraphId) ?? graphs[0]!;
+    activeGraphRef.current = resolved;
+    return resolved;
+  }, [graphs, activeGraphId]);
+
+  // Lazily recompute any missing 384-dim embeddings off-main-thread via the Web Worker
+  // and cache them into IndexedDB (cartridge .json exports remain stripped by default).
+  const missingEmbeddingNodeIds = useMemo(
+    () =>
+      activeGraph.nodes
+        .filter((node) => !Array.isArray(node.embedding) || node.embedding.length === 0)
+        .map((node) => node.id),
+    [activeGraph.nodes],
+  );
+
+  const missingEmbeddingKey = `${activeProfile.profileId}::${activeGraph.id}::${missingEmbeddingNodeIds.join(',')}`;
+
+  useEffect(() => {
+    const totalCount = activeGraph.nodes.length;
+    const embeddedCount = totalCount - missingEmbeddingNodeIds.length;
+
+    if (!isHydrated) return;
+
+    if (missingEmbeddingNodeIds.length === 0) {
+      setEmbedderStatus({
+        state: 'ready',
+        progress: 100,
+        embeddedCount: totalCount,
+        totalCount,
+      });
+      return;
+    }
+
+    if (!autoEmbedMissing || !embedder.isSupported) {
+      setEmbedderStatus({
+        state: 'unavailable',
+        progress: totalCount > 0 ? Math.round((embeddedCount / totalCount) * 100) : 0,
+        embeddedCount,
+        totalCount,
+        detail: 'Using deterministic topological distance fallback',
+      });
+      return;
+    }
+
+    if (embeddingInFlightKeyRef.current === missingEmbeddingKey) {
+      return;
+    }
+    embeddingInFlightKeyRef.current = missingEmbeddingKey;
+
+    let cancelled = false;
+    const targetProfileId = activeProfile.profileId;
+    const targetGraphId = activeGraph.id;
+    const itemsToEmbed = activeGraph.nodes
+      .filter((node) => missingEmbeddingNodeIds.includes(node.id))
+      .map((node) => ({
+        id: node.id,
+        text: buildNodeEmbeddingText(node),
+      }));
+
+    setEmbedderStatus({
+      state: 'loading_model',
+      progress: 0,
+      embeddedCount,
+      totalCount,
+      detail: 'Loading local MiniLM-L6-v2 embedder...',
+    });
+
+    void (async () => {
+      try {
+        const computed = await embedder.embedBatch(itemsToEmbed, (progressEvent) => {
+          if (cancelled) return;
+          if (progressEvent.stage === 'loading_model') {
+            setEmbedderStatus({
+              state: 'loading_model',
+              progress: progressEvent.progress,
+              embeddedCount,
+              totalCount,
+              detail: progressEvent.file
+                ? `Downloading ${progressEvent.file} (${progressEvent.progress}%)`
+                : `Loading MiniLM-L6-v2 (${progressEvent.progress}%)`,
+            });
+          } else if (progressEvent.stage === 'embedding') {
+            const doneNow = embeddedCount + (progressEvent.completed ?? 0);
+            setEmbedderStatus({
+              state: 'embedding',
+              progress: Math.round((doneNow / Math.max(1, totalCount)) * 100),
+              embeddedCount: doneNow,
+              totalCount,
+              detail: `Embedding concepts (${doneNow}/${totalCount})`,
+            });
+          }
+        });
+
+        if (cancelled) return;
+
+        // Only apply to active state if we are still on the same profile & graph.
+        if (
+          activeProfileIdRef.current === targetProfileId &&
+          activeGraphRef.current.id === targetGraphId
+        ) {
+          const merged = mergeNodeEmbeddingsIntoGraph(activeGraphRef.current, computed);
+          activeGraphRef.current = merged;
+          setGraphs((prev) => prev.map((g) => (g.id === merged.id ? merged : g)));
+          await store.saveGraphForProfile(targetProfileId, merged);
+          setEmbedderStatus({
+            state: 'ready',
+            progress: 100,
+            embeddedCount: merged.nodes.length,
+            totalCount: merged.nodes.length,
+          });
+        } else {
+          const storedGraph = await store.getGraphForProfile(targetProfileId, targetGraphId);
+          if (storedGraph) {
+            const merged = mergeNodeEmbeddingsIntoGraph(storedGraph, computed);
+            await store.saveGraphForProfile(targetProfileId, merged);
+          }
+        }
+      } catch (error) {
+        if (cancelled) return;
+        setEmbedderStatus({
+          state: 'unavailable',
+          progress: totalCount > 0 ? Math.round((embeddedCount / totalCount) * 100) : 0,
+          embeddedCount,
+          totalCount,
+          detail:
+            error instanceof Error
+              ? `Offline fallback (${error.message})`
+              : 'Using topological fallback',
+        });
+      } finally {
+        if (embeddingInFlightKeyRef.current === missingEmbeddingKey) {
+          embeddingInFlightKeyRef.current = null;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeGraph.id,
+    activeGraph.nodes,
+    activeProfile.profileId,
+    autoEmbedMissing,
+    embedder,
+    isHydrated,
+    missingEmbeddingKey,
+    missingEmbeddingNodeIds,
+    store,
+  ]);
 
   const nodeMetrics = useMemo<Map<string, ComputedNodeMetrics>>(() => {
     return computeGraphMetrics(activeGraph);
@@ -104,20 +390,312 @@ export function useAtlasState() {
       anchorNodes: selectedMetrics.anchorNodes,
       sessionMode: selectedMetrics.recommendedMode,
       pedagogicalConstraints: {
-        audienceLevel: activeGraph.defaultAudienceLevel,
-        socraticStrict,
+        audienceLevel: activeProfile.audienceLevel,
+        socraticStrict: activeProfile.socraticStrict,
         maxTurnsBeforeDiagnostic: 4,
       },
     });
-  }, [activeGraph.defaultAudienceLevel, selectedMetrics, selectedNode, socraticStrict]);
+  }, [activeProfile.audienceLevel, activeProfile.socraticStrict, selectedMetrics, selectedNode]);
 
-  const selectCartridge = (graphId: string) => {
-    setActiveGraphId(graphId);
-    setSelectedNodeId(null);
-  };
+  const selectProfile = useCallback(
+    async (profileId: string) => {
+      const targetProfile = profiles.find((p) => p.profileId === profileId);
+      if (!targetProfile) return;
+
+      setSelectedNodeId(null);
+      setIsChallengeOpen(false);
+      setActiveProfileId(profileId);
+      activeProfileIdRef.current = profileId;
+      setStoredActiveProfileId(profileId);
+
+      let profileGraphs = await store.listGraphsForProfile(profileId);
+      if (profileGraphs.length === 0) {
+        const starter =
+          VALIDATED_CATALOG.cartridges.find((c) => c.id === targetProfile.activeGraphId) ??
+          VALIDATED_CATALOG.cartridges[0]!;
+        const cloned = structuredClone(starter);
+        await store.saveGraphForProfile(profileId, cloned);
+        profileGraphs = [cloned];
+      }
+
+      setGraphs(profileGraphs);
+      const nextActiveGraph =
+        profileGraphs.find((g) => g.id === targetProfile.activeGraphId) ?? profileGraphs[0]!;
+      setActiveGraphId(nextActiveGraph.id);
+    },
+    [profiles, store],
+  );
+
+  const selectCartridge = useCallback(
+    async (graphId: string) => {
+      const existingInProfile = graphs.find((g) => g.id === graphId);
+      if (existingInProfile) {
+        setActiveGraphId(existingInProfile.id);
+        setSelectedNodeId(null);
+        setIsChallengeOpen(false);
+        const updatedProfile = ProfileMetadataSchema.parse({
+          ...activeProfile,
+          activeGraphId: existingInProfile.id,
+          updatedAt: new Date().toISOString(),
+        });
+        setProfiles((prev) =>
+          prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+        );
+        await store.saveProfile(updatedProfile);
+        return;
+      }
+
+      const matchingProfile = profiles.find((p) => p.activeGraphId === graphId);
+      if (matchingProfile) {
+        await selectProfile(matchingProfile.profileId);
+      }
+    },
+    [activeProfile, graphs, profiles, selectProfile, store],
+  );
+
+  const setSocraticStrict = useCallback(
+    async (strict: boolean) => {
+      const updatedProfile = ProfileMetadataSchema.parse({
+        ...activeProfile,
+        socraticStrict: strict,
+        updatedAt: new Date().toISOString(),
+      });
+      setProfiles((prev) =>
+        prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+      );
+      await store.saveProfile(updatedProfile);
+    },
+    [activeProfile, store],
+  );
+
+  const createProfile = useCallback(
+    async (input: { name: string; audienceLevel: AudienceLevel; starterCartridgeId?: string }) => {
+      const cleanName = input.name.trim();
+      if (!cleanName) return null;
+
+      const starter =
+        VALIDATED_CATALOG.cartridges.find((c) => c.id === input.starterCartridgeId) ??
+        VALIDATED_CATALOG.cartridges.find((c) => c.defaultAudienceLevel === input.audienceLevel) ??
+        VALIDATED_CATALOG.cartridges[0]!;
+
+      const nowIso = new Date().toISOString();
+      const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 20) || 'learner';
+      const profileId = `profile_${slug}_${Date.now().toString(36)}`;
+      const clonedStarter = structuredClone(starter);
+
+      const newProfile = ProfileMetadataSchema.parse({
+        profileId,
+        name: cleanName,
+        audienceLevel: input.audienceLevel,
+        socraticStrict: true,
+        activeGraphId: clonedStarter.id,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      await store.saveProfile(newProfile);
+      await store.saveGraphForProfile(profileId, clonedStarter);
+
+      setProfiles((prev) => [...prev, newProfile]);
+      setActiveProfileId(profileId);
+      activeProfileIdRef.current = profileId;
+      setStoredActiveProfileId(profileId);
+      setGraphs([clonedStarter]);
+      setActiveGraphId(clonedStarter.id);
+      setSelectedNodeId(null);
+      setIsChallengeOpen(false);
+      setStatusNotice({
+        type: 'success',
+        message: `Created profile "${cleanName}" with isolated local storage.`,
+      });
+
+      return newProfile;
+    },
+    [store],
+  );
+
+  const applySessionEvaluation = useCallback(
+    async (params: {
+      diff: CartographerDiff;
+      messages: readonly ChatMessage[];
+      mode: SessionMode;
+      providerId: ProviderId;
+      acceptedCandidateIds?: readonly string[];
+      now?: Date;
+    }): Promise<SessionEvaluationOutcome> => {
+      const currentGraph = activeGraphRef.current;
+      const beforeNode = currentGraph.nodes.find((n) => n.id === params.diff.targetNodeId);
+      if (!beforeNode) {
+        throw new Error(`Node "${params.diff.targetNodeId}" not found in active graph.`);
+      }
+
+      const now = params.now ?? new Date();
+      const updatedGraph = applyCartographerDiffToGraph(currentGraph, params.diff, {
+        now,
+        acceptedCandidateIds: params.acceptedCandidateIds,
+      });
+
+      const afterNode = updatedGraph.nodes.find((n) => n.id === params.diff.targetNodeId)!;
+      activeGraphRef.current = updatedGraph;
+
+      setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
+
+      await store.saveGraphForProfile(activeProfile.profileId, updatedGraph);
+
+      const sessionRecord = SessionRecordSchema.parse({
+        id: `sess_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        profileId: activeProfile.profileId,
+        graphId: updatedGraph.id,
+        targetNodeId: params.diff.targetNodeId,
+        mode: params.mode,
+        providerId: params.providerId,
+        messages: [...params.messages],
+        diff: params.diff,
+        completedAt: now.toISOString(),
+      });
+      await store.saveSessionRecord(sessionRecord);
+
+      return {
+        beforeNode,
+        afterNode,
+        updatedGraph,
+      };
+    },
+    [activeProfile.profileId, store],
+  );
+
+  const addProposedCandidatesToGraph = useCallback(
+    async (targetNodeId: string, candidates: readonly CandidateNode[]): Promise<KnowledgeGraph> => {
+      const currentGraph = activeGraphRef.current;
+      const updatedGraph = addCandidateNodesToGraph(currentGraph, targetNodeId, candidates);
+      activeGraphRef.current = updatedGraph;
+      setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
+      await store.saveGraphForProfile(activeProfile.profileId, updatedGraph);
+      return updatedGraph;
+    },
+    [activeProfile.profileId, store],
+  );
+
+  /**
+   * Free-Form "Explore Topic" pathway:
+   * Embeds the arbitrary topic locally via the Web Worker (falling back cleanly if offline),
+   * computes its semantic distance from the visited center of mass via `topology.ts`,
+   * places it on the map, persists it, and routes it automatically to SCAFFOLD or FRONTIER.
+   */
+  const exploreFreeformTopic = useCallback(
+    async (
+      rawTopic: string,
+      options?: { openChallenge?: boolean },
+    ): Promise<AddFreeformTopicResult | null> => {
+      const cleanLabel = rawTopic.trim();
+      if (!cleanLabel) return null;
+
+      setIsExploringTopic(true);
+      try {
+        let embedding: number[] | undefined;
+        if (embedder.isSupported) {
+          try {
+            const textToEmbed = buildNodeEmbeddingText({
+              label: cleanLabel,
+              summary: `Conceptual exploration of ${cleanLabel}`,
+            });
+            embedding = await embedder.embedSingle(textToEmbed);
+          } catch {
+            // Gracefully fall back to deterministic lexical/frontier projection when offline
+            embedding = undefined;
+          }
+        }
+
+        const result = addFreeformTopicToGraph(activeGraphRef.current, {
+          label: cleanLabel,
+          embedding,
+        });
+
+        activeGraphRef.current = result.graph;
+        setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
+        await store.saveGraphForProfile(activeProfile.profileId, result.graph);
+
+        setSelectedNodeId(result.nodeId);
+        setIsChallengeOpen(Boolean(options?.openChallenge));
+
+        const distanceLabel = result.semanticDistance.toFixed(2);
+        const verb = result.created ? 'Placed' : 'Focused existing node';
+        setStatusNotice({
+          type: 'success',
+          message: `${verb} "${cleanLabel}" on the Atlas → routed to ${result.recommendedMode} mode (semantic distance ${distanceLabel}).`,
+        });
+
+        return result;
+      } finally {
+        setIsExploringTopic(false);
+      }
+    },
+    [activeProfile.profileId, embedder, store],
+  );
+
+  const exportActiveCartridge = useCallback(() => {
+    downloadCartridgeFile(activeGraphRef.current);
+    setStatusNotice({
+      type: 'success',
+      message: `Exported "${activeGraphRef.current.title}" (.json cartridge, embeddings stripped, no API keys).`,
+    });
+  }, []);
+
+  const exportActiveCartridgeJson = useCallback((): string => {
+    return exportCartridgeJson(activeGraphRef.current);
+  }, []);
+
+  const importCartridgeFromJson = useCallback(
+    async (rawJson: string): Promise<KnowledgeGraph> => {
+      const imported = importCartridgeJson(rawJson);
+      await store.saveGraphForProfile(activeProfile.profileId, imported);
+
+      setGraphs((prev) => {
+        const exists = prev.some((g) => g.id === imported.id);
+        return exists ? prev.map((g) => (g.id === imported.id ? imported : g)) : [...prev, imported];
+      });
+      setActiveGraphId(imported.id);
+      setSelectedNodeId(null);
+      setIsChallengeOpen(false);
+
+      const updatedProfile = ProfileMetadataSchema.parse({
+        ...activeProfile,
+        activeGraphId: imported.id,
+        updatedAt: new Date().toISOString(),
+      });
+      setProfiles((prev) =>
+        prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+      );
+      await store.saveProfile(updatedProfile);
+
+      setStatusNotice({
+        type: 'success',
+        message: `Imported "${imported.title}" (${imported.nodes.length} nodes) into profile "${activeProfile.name}".`,
+      });
+      return imported;
+    },
+    [activeProfile, store],
+  );
+
+  const openChallengeForNode = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    setIsChallengeOpen(true);
+  }, []);
+
+  const closeChallenge = useCallback(() => {
+    setIsChallengeOpen(false);
+  }, []);
+
+  const clearStatusNotice = useCallback(() => {
+    setStatusNotice(null);
+  }, []);
 
   return {
-    cartridges,
+    starterCartridges: VALIDATED_CATALOG.cartridges,
+    profiles,
+    activeProfile,
+    graphs,
+    cartridges: graphs,
     activeGraph,
     nodeMetrics,
     summaryStats,
@@ -125,9 +703,31 @@ export function useAtlasState() {
     selectedNode,
     selectedMetrics,
     selectedSessionContext,
-    socraticStrict,
+    socraticStrict: activeProfile.socraticStrict,
+    isChallengeOpen,
+    isHydrated,
+    isExploringTopic,
+    embedderStatus,
+    storageBackend: store.backend,
+    statusNotice,
+    clearStatusNotice,
     setSocraticStrict,
+    selectProfile,
+    createProfile,
     selectCartridge,
-    selectNode: setSelectedNodeId,
+    selectNode: (id: string | null) => {
+      setSelectedNodeId(id);
+      if (id === null) {
+        setIsChallengeOpen(false);
+      }
+    },
+    openChallengeForNode,
+    closeChallenge,
+    applySessionEvaluation,
+    addProposedCandidatesToGraph,
+    exploreFreeformTopic,
+    exportActiveCartridge,
+    exportActiveCartridgeJson,
+    importCartridgeFromJson,
   };
 }

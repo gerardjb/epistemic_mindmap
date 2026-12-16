@@ -10,7 +10,10 @@ import {
   NON_CAUSAL_SCORE_CAP,
   RETENTION_REVIEW_THRESHOLD,
   SCAFFOLD_DISTANCE_THRESHOLD,
+  addCandidateNodesToGraph,
+  addFreeformTopicToGraph,
   applyCartographerDiff,
+  applyCartographerDiffToGraph,
   computeGraphMetrics,
   computeLinkDistancePx,
   computeNodeSemanticDistance,
@@ -19,6 +22,7 @@ import {
   cosineSimilarity,
   determineSessionMode,
   isMastered,
+  mergeNodeEmbeddingsIntoGraph,
   needsReview,
   selectAnchorNodes,
   semanticDistanceFromVectors,
@@ -287,5 +291,128 @@ describe('topology engine: cosine projection and mode routing', () => {
     }
 
     expect(computeLinkDistancePx(0.9)).toBeLessThan(computeLinkDistancePx(0.3));
+  });
+
+  it('applies CartographerDiff onto a graph and merges deduplicated proposed adjacent candidates', () => {
+    const catalog = StarterCatalogSchema.parse(rawStarterSeeds);
+    const mlGraph = structuredClone(catalog.cartridges[0]!);
+    const targetId = 'self_attention_transformers';
+
+    const diff: CartographerDiff = {
+      targetNodeId: targetId,
+      reasoningQuality: 4,
+      demonstratedCausalReasoning: true,
+      usedMultipleChoiceOnly: false,
+      evidenceSummary: 'Strong causal explanation of scaled dot-product attention.',
+      misconceptionsDetected: [],
+      resolvedMisconceptions: [],
+      proposedAdjacentNodes: [
+        {
+          id: 'kv_cache_inference',
+          label: 'KV Cache & Autoregressive Decoding',
+          summary: 'Caching past key/value vectors during decoding.',
+          domain: 'ML & AI',
+          relationToTarget: 'extends',
+          rationale: 'Direct inference consequence.',
+        },
+      ],
+    };
+
+    const updated = applyCartographerDiffToGraph(mlGraph, diff, {
+      now: new Date('2026-12-10T16:00:00Z'),
+      acceptedCandidateIds: ['kv_cache_inference'],
+    });
+
+    const updatedTarget = updated.nodes.find((n) => n.id === targetId);
+    expect(updatedTarget?.status).toBe('VISITED');
+    expect(updatedTarget?.proficiency.hasCausalExplanation).toBe(true);
+    expect(updated.nodes.some((n) => n.id === 'kv_cache_inference')).toBe(true);
+    expect(
+      updated.edges.some(
+        (e) => e.source === targetId && e.target === 'kv_cache_inference' && e.relation === 'extends',
+      ),
+    ).toBe(true);
+
+    // Calling addCandidateNodesToGraph again with the same candidate must not duplicate nodes or edges.
+    const deduplicated = addCandidateNodesToGraph(updated, targetId, diff.proposedAdjacentNodes);
+    expect(deduplicated.nodes.length).toBe(updated.nodes.length);
+    expect(deduplicated.edges.length).toBe(updated.edges.length);
+  });
+
+  it('places free-form topics via cosine embeddings and routes to SCAFFOLD vs FRONTIER automatically', () => {
+    const baseGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'explore_embed_test',
+      title: 'Explore Test',
+      description: '',
+      defaultAudienceLevel: 'adult_expert',
+      nodes: [
+        {
+          id: 'linear_algebra',
+          label: 'Linear Algebra',
+          summary: 'Vectors and matrices.',
+          embedding: [1, 0, 0],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.9,
+            stabilityDays: 20,
+            lastReviewed: '2026-12-09T12:00:00Z',
+            evidenceCount: 4,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'probability',
+          label: 'Probability Theory',
+          summary: 'Random variables and distributions.',
+          embedding: [0.95, 0.31, 0],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.85,
+            stabilityDays: 18,
+            lastReviewed: '2026-12-09T12:00:00Z',
+            evidenceCount: 3,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [],
+    };
+
+    // Nearby topic in embedding space -> SCAFFOLD (< 0.35 distance)
+    const nearby = addFreeformTopicToGraph(baseGraph, {
+      label: 'Singular Value Decomposition',
+      embedding: [0.97, 0.24, 0],
+    });
+    expect(nearby.created).toBe(true);
+    expect(nearby.semanticDistance).toBeLessThan(SCAFFOLD_DISTANCE_THRESHOLD);
+    expect(nearby.recommendedMode).toBe('SCAFFOLD');
+    expect(nearby.graph.edges.some((e) => e.target === nearby.nodeId)).toBe(true);
+
+    // Distant orthogonal topic in embedding space -> FRONTIER (>= 0.35 distance)
+    const distant = addFreeformTopicToGraph(nearby.graph, {
+      label: 'Byzantine Architecture',
+      embedding: [0, 0, 1],
+    });
+    expect(distant.created).toBe(true);
+    expect(distant.semanticDistance).toBeGreaterThanOrEqual(SCAFFOLD_DISTANCE_THRESHOLD);
+    expect(distant.recommendedMode).toBe('FRONTIER');
+
+    // Re-exploring an existing label focuses it without duplicating
+    const duplicate = addFreeformTopicToGraph(distant.graph, {
+      label: 'byzantine architecture',
+    });
+    expect(duplicate.created).toBe(false);
+    expect(duplicate.nodeId).toBe(distant.nodeId);
+    expect(duplicate.graph.nodes.length).toBe(distant.graph.nodes.length);
+
+    // Merging embeddings preserves existing fields and attaches vectors
+    const merged = mergeNodeEmbeddingsIntoGraph(baseGraph, {
+      linear_algebra: [0.6, 0.8, 0],
+    });
+    expect(merged.nodes[0]?.embedding).toEqual([0.6, 0.8, 0]);
+    expect(merged.nodes[0]?.proficiency.score).toBe(0.9);
   });
 });

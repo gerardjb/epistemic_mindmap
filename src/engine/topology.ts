@@ -1,5 +1,7 @@
 import type {
   AnchorNodeContext,
+  EdgeRelation,
+  KnowledgeEdge,
   KnowledgeGraph,
   KnowledgeNode,
   SessionMode,
@@ -342,4 +344,251 @@ export function computeGraphMetrics(
 export function computeLinkDistancePx(weight: number): number {
   const clamped = clamp01(weight);
   return Math.round(150 - clamped * 85);
+}
+
+/**
+ * Pure helper that merges computed 384-dim node embeddings into a KnowledgeGraph
+ * without mutating any other node or edge fields.
+ */
+export function mergeNodeEmbeddingsIntoGraph(
+  graph: KnowledgeGraph,
+  embeddingsById: Readonly<Record<string, number[]>>,
+): KnowledgeGraph {
+  let changed = false;
+  const nextNodes = graph.nodes.map((node) => {
+    const vector = embeddingsById[node.id];
+    if (!vector || vector.length === 0) {
+      return node;
+    }
+    changed = true;
+    return {
+      ...node,
+      embedding: vector,
+    };
+  });
+
+  if (!changed) {
+    return graph;
+  }
+
+  return {
+    ...graph,
+    nodes: nextNodes,
+  };
+}
+
+function slugifyTopicId(rawLabel: string): string {
+  const slug = rawLabel
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return slug || 'topic';
+}
+
+function tokenizeForLexicalFallback(text: string): Set<string> {
+  const stopWords = new Set([
+    'the',
+    'and',
+    'for',
+    'with',
+    'from',
+    'into',
+    'that',
+    'this',
+    'how',
+    'why',
+    'what',
+    'about',
+  ]);
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .split(/\s+/)
+    .filter((token) => token.length >= 3 && !stopWords.has(token));
+  return new Set(tokens);
+}
+
+function computeLexicalOverlap(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let shared = 0;
+  for (const token of a) {
+    if (b.has(token)) shared += 1;
+  }
+  if (shared === 0) return 0;
+  return shared / Math.sqrt(a.size * b.size);
+}
+
+export type AddFreeformTopicInput = {
+  label: string;
+  summary?: string;
+  domain?: string;
+  embedding?: number[];
+};
+
+export type AddFreeformTopicResult = {
+  graph: KnowledgeGraph;
+  nodeId: string;
+  created: boolean;
+  semanticDistance: number;
+  recommendedMode: SessionMode;
+};
+
+/**
+ * Pure deterministic placement for the Free-Form "Explore Topic" bar.
+ * Places an arbitrary topic onto the graph, connects it to its closest semantic
+ * neighbors (via 384-dim cosine similarity when embeddings are available, or
+ * lexical/frontier fallback otherwise), and computes its semantic distance from
+ * the visited center of mass to route automatically to SCAFFOLD or FRONTIER.
+ */
+export function addFreeformTopicToGraph(
+  graph: KnowledgeGraph,
+  input: AddFreeformTopicInput,
+): AddFreeformTopicResult {
+  const cleanLabel = input.label.trim();
+  if (!cleanLabel) {
+    throw new Error('Topic label must not be empty.');
+  }
+
+  // Deduplicate if the learner searches a topic that already exists on the map.
+  const normalizedLabel = cleanLabel.toLowerCase();
+  const baseSlug = slugifyTopicId(cleanLabel);
+  const existing = graph.nodes.find(
+    (node) => node.label.trim().toLowerCase() === normalizedLabel || node.id === baseSlug,
+  );
+
+  if (existing) {
+    const updatedGraph =
+      input.embedding && (!existing.embedding || existing.embedding.length === 0)
+        ? mergeNodeEmbeddingsIntoGraph(graph, { [existing.id]: input.embedding })
+        : graph;
+    const resolvedNode = updatedGraph.nodes.find((n) => n.id === existing.id) ?? existing;
+    const semanticDistance = computeNodeSemanticDistance(resolvedNode, updatedGraph);
+    const recommendedMode = determineSessionMode(resolvedNode, updatedGraph, semanticDistance);
+    return {
+      graph: updatedGraph,
+      nodeId: resolvedNode.id,
+      created: false,
+      semanticDistance,
+      recommendedMode,
+    };
+  }
+
+  // Generate unique node ID
+  const existingIds = new Set(graph.nodes.map((node) => node.id));
+  let nodeId = baseSlug;
+  let suffix = 2;
+  while (existingIds.has(nodeId)) {
+    nodeId = `${baseSlug}_${suffix}`;
+    suffix += 1;
+  }
+
+  const summary =
+    input.summary?.trim() ||
+    `Learner-explored topic: ${cleanLabel}. Ready for Socratic diagnostic exploration.`;
+
+  const newNode: KnowledgeNode = {
+    id: nodeId,
+    label: cleanLabel,
+    summary,
+    domain: input.domain?.trim() || 'Explored Frontier',
+    ...(input.embedding && input.embedding.length > 0 ? { embedding: input.embedding } : {}),
+    status: 'UNVISITED',
+    proficiency: {
+      score: 0,
+      stabilityDays: 0,
+      lastReviewed: null,
+      evidenceCount: 0,
+      hasCausalExplanation: false,
+    },
+    misconceptions: [],
+  };
+
+  const newEdges: KnowledgeEdge[] = [];
+
+  if (newNode.embedding && newNode.embedding.length > 0) {
+    const dim = newNode.embedding.length;
+    const scoredNeighbors = graph.nodes
+      .filter((n): n is KnowledgeNode & { embedding: number[] } =>
+        Array.isArray(n.embedding) && n.embedding.length === dim,
+      )
+      .map((candidate) => ({
+        candidate,
+        similarity: cosineSimilarity(newNode.embedding!, candidate.embedding),
+      }))
+      .sort((a, b) => b.similarity - a.similarity);
+
+    const topMatches = scoredNeighbors.filter((entry) => entry.similarity > 0.25).slice(0, 2);
+    const chosen = topMatches.length > 0 ? topMatches : scoredNeighbors.slice(0, 1);
+
+    for (const match of chosen) {
+      const relation: EdgeRelation =
+        match.candidate.status === 'VISITED' && match.similarity >= 0.55
+          ? 'analogous'
+          : 'related';
+      const weight = roundTo(Math.max(0.2, Math.min(0.92, Math.max(0, match.similarity))), 2);
+      newEdges.push({
+        source: match.candidate.id,
+        target: newNode.id,
+        relation,
+        weight,
+      });
+    }
+  } else if (graph.nodes.length > 0) {
+    // Deterministic fallback before embeddings finish loading: lexical overlap, else weak frontier tether.
+    const topicTokens = tokenizeForLexicalFallback(`${cleanLabel} ${summary}`);
+    const lexicalRanked = graph.nodes
+      .map((candidate) => ({
+        candidate,
+        overlap: computeLexicalOverlap(
+          topicTokens,
+          tokenizeForLexicalFallback(
+            `${candidate.label} ${candidate.summary} ${candidate.domain ?? ''}`,
+          ),
+        ),
+      }))
+      .sort((a, b) => b.overlap - a.overlap);
+
+    const bestMatch = lexicalRanked[0];
+    if (bestMatch && bestMatch.overlap > 0.15) {
+      // Scale lexical overlap conservatively so strong direct matches enter SCAFFOLD (<0.35 distance -> weight >0.65)
+      // while partial matches remain in FRONTIER.
+      const weight = roundTo(Math.min(0.82, 0.35 + bestMatch.overlap * 0.65), 2);
+      newEdges.push({
+        source: bestMatch.candidate.id,
+        target: newNode.id,
+        relation: bestMatch.candidate.status === 'VISITED' && weight >= 0.68 ? 'analogous' : 'related',
+        weight,
+      });
+    } else {
+      // Distant frontier topic: attach lightly to the strongest visited node so it stays visible
+      // in the outer frontier ring (1 - 0.22 = 0.78 >= 0.35 => FRONTIER mode).
+      const anchor = [...graph.nodes]
+        .filter((n) => n.status === 'VISITED')
+        .sort((a, b) => b.proficiency.score - a.proficiency.score)[0] ?? graph.nodes[0]!;
+      newEdges.push({
+        source: anchor.id,
+        target: newNode.id,
+        relation: 'related',
+        weight: 0.22,
+      });
+    }
+  }
+
+  const nextGraph: KnowledgeGraph = {
+    ...graph,
+    nodes: [...graph.nodes, newNode],
+    edges: [...graph.edges, ...newEdges],
+  };
+
+  const semanticDistance = computeNodeSemanticDistance(newNode, nextGraph);
+  const recommendedMode = determineSessionMode(newNode, nextGraph, semanticDistance);
+
+  return {
+    graph: nextGraph,
+    nodeId: newNode.id,
+    created: true,
+    semanticDistance,
+    recommendedMode,
+  };
 }

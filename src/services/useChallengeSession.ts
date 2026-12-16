@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  MissingApiKeyError,
+  evaluateSessionTranscript,
+  streamTutorTurn,
+} from '../agents';
+import type {
+  CartographerDiff,
+  ChatMessage,
+  KnowledgeNode,
+  ProviderId,
+  SessionContext,
+  SessionMode,
+} from '../schema';
+import type { SessionEvaluationOutcome } from './useAtlasState';
+
+export type ChallengeEvaluationReport = {
+  diff: CartographerDiff;
+  beforeNode: KnowledgeNode;
+  afterNode: KnowledgeNode;
+};
+
+export type UseChallengeSessionOptions = {
+  sessionContext: SessionContext;
+  existingNodeIds: readonly string[];
+  providerId: ProviderId;
+  modelId: string;
+  apiKey: string | null;
+  mockChunkDelayMs?: number;
+  onCommitEvaluation: (params: {
+    diff: CartographerDiff;
+    messages: readonly ChatMessage[];
+    mode: SessionMode;
+    providerId: ProviderId;
+  }) => Promise<SessionEvaluationOutcome>;
+};
+
+export function useChallengeSession({
+  sessionContext,
+  existingNodeIds,
+  providerId,
+  modelId,
+  apiKey,
+  mockChunkDelayMs,
+  onCommitEvaluation,
+}: UseChallengeSessionOptions) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [streamingText, setStreamingText] = useState<string>('');
+  const [isStreaming, setIsStreaming] = useState<boolean>(false);
+  const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isMissingKeyError, setIsMissingKeyError] = useState<boolean>(false);
+  const [evaluation, setEvaluation] = useState<ChallengeEvaluationReport | null>(null);
+  const [addedCandidateIds, setAddedCandidateIds] = useState<string[]>([]);
+  const [restartNonce, setRestartNonce] = useState<number>(0);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const latestSessionContextRef = useRef<SessionContext>(sessionContext);
+  latestSessionContextRef.current = sessionContext;
+
+  const frozenContextRef = useRef<SessionContext>(sessionContext);
+  const targetNodeId = sessionContext.targetNode.id;
+
+  const runTutorTurn = useCallback(
+    async (contextToUse: SessionContext, history: readonly ChatMessage[]) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setIsStreaming(true);
+      setStreamingText('');
+      setError(null);
+      setIsMissingKeyError(false);
+
+      try {
+        const reply = await streamTutorTurn({
+          context: contextToUse,
+          messages: history,
+          providerId,
+          modelId,
+          apiKey,
+          signal: controller.signal,
+          mockChunkDelayMs,
+          onToken: (chunk) => {
+            if (!controller.signal.aborted) {
+              setStreamingText((prev) => prev + chunk);
+            }
+          },
+        });
+
+        if (controller.signal.aborted) return;
+
+        const assistantMessage: ChatMessage = {
+          role: 'assistant',
+          content: reply,
+          timestamp: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, assistantMessage]);
+        setStreamingText('');
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        if (err instanceof MissingApiKeyError) {
+          setIsMissingKeyError(true);
+        }
+        setError(err instanceof Error ? err.message : 'Failed to stream tutor response.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsStreaming(false);
+        }
+      }
+    },
+    [apiKey, mockChunkDelayMs, modelId, providerId],
+  );
+
+  // Start a fresh Socratic session when target node, provider, or explicit restart changes.
+  // StrictMode-safe: cleanup aborts the first mount's stream and the second mount starts cleanly.
+  useEffect(() => {
+    const snapshot = latestSessionContextRef.current;
+    frozenContextRef.current = snapshot;
+
+    setMessages([]);
+    setStreamingText('');
+    setEvaluation(null);
+    setAddedCandidateIds([]);
+    setError(null);
+    setIsMissingKeyError(false);
+
+    void runTutorTurn(snapshot, []);
+
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [targetNodeId, providerId, restartNonce, runTutorTurn]);
+
+  const sendMessage = useCallback(
+    async (rawInput: string) => {
+      const trimmed = rawInput.trim();
+      if (!trimmed || isStreaming || isEvaluating) return;
+
+      const userMessage: ChatMessage = {
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date().toISOString(),
+      };
+
+      const nextHistory = [...messages, userMessage];
+      setMessages(nextHistory);
+      await runTutorTurn(frozenContextRef.current, nextHistory);
+    },
+    [isEvaluating, isStreaming, messages, runTutorTurn],
+  );
+
+  const completeAndEvaluate = useCallback(async () => {
+    if (isStreaming || isEvaluating) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setIsEvaluating(true);
+    setError(null);
+    setIsMissingKeyError(false);
+
+    try {
+      const contextSnapshot = frozenContextRef.current;
+      const diff = await evaluateSessionTranscript({
+        context: contextSnapshot,
+        messages,
+        existingNodeIds,
+        providerId,
+        modelId,
+        apiKey,
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      const outcome = await onCommitEvaluation({
+        diff,
+        messages,
+        mode: contextSnapshot.sessionMode,
+        providerId,
+      });
+
+      setEvaluation({
+        diff,
+        beforeNode: outcome.beforeNode,
+        afterNode: outcome.afterNode,
+      });
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
+      if (err instanceof MissingApiKeyError) {
+        setIsMissingKeyError(true);
+      }
+      setError(err instanceof Error ? err.message : 'Cartographer evaluation failed.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsEvaluating(false);
+      }
+    }
+  }, [
+    apiKey,
+    existingNodeIds,
+    isEvaluating,
+    isStreaming,
+    messages,
+    modelId,
+    onCommitEvaluation,
+    providerId,
+  ]);
+
+  const restartSession = useCallback(() => {
+    setRestartNonce((prev) => prev + 1);
+  }, []);
+
+  const markCandidateAdded = useCallback((candidateId: string) => {
+    setAddedCandidateIds((prev) => (prev.includes(candidateId) ? prev : [...prev, candidateId]));
+  }, []);
+
+  const userTurnCount = messages.filter((m) => m.role === 'user').length;
+
+  return {
+    activeContext: frozenContextRef.current,
+    messages,
+    streamingText,
+    isStreaming,
+    isEvaluating,
+    error,
+    isMissingKeyError,
+    evaluation,
+    addedCandidateIds,
+    userTurnCount,
+    sendMessage,
+    completeAndEvaluate,
+    restartSession,
+    markCandidateAdded,
+  };
+}
