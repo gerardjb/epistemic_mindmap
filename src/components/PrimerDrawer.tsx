@@ -1,17 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   BookOpen,
+  Calculator,
+  Clock,
+  GitFork,
+  Globe2,
+  Lightbulb,
+  LineChart,
   Loader2,
   Maximize2,
   Minimize2,
   RefreshCw,
+  Send,
   Settings2,
   Sparkles,
   X,
 } from 'lucide-react';
-import type { AudienceLevel, ProviderId, SessionContext } from '../schema';
+import type { AudienceLevel, ProviderId, SessionContext, VisualBlockType } from '../schema';
 import { usePrimer, type AtlasPersistenceStore } from '../services/usePrimer';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
 import { RichMessageContent } from './RichMessageContent';
@@ -22,6 +29,74 @@ const AUDIENCE_BADGE: Record<AudienceLevel, string> = {
   adult_general: 'Adult',
   adult_expert: 'Adult Expert',
 };
+
+type SteeringChip = {
+  id: string;
+  label: string;
+  prompt: string;
+  visualType?: VisualBlockType;
+  icon: 'map' | 'plot' | 'diagram' | 'timeline' | 'analogy' | 'example';
+};
+
+const STEERING_CHIPS: readonly SteeringChip[] = [
+  {
+    id: 'map',
+    label: 'Show Map',
+    prompt: 'Show a geographic map illustrating where this concept happened or applies.',
+    visualType: 'map',
+    icon: 'map',
+  },
+  {
+    id: 'plot',
+    label: 'Plot Curve',
+    prompt: 'Plot an interactive mathematical curve with parameter sliders to show how this behaves.',
+    visualType: 'plot',
+    icon: 'plot',
+  },
+  {
+    id: 'diagram',
+    label: 'Flow Diagram',
+    prompt: 'Draw a concise step-by-step concept diagram showing how the parts interact.',
+    visualType: 'diagram',
+    icon: 'diagram',
+  },
+  {
+    id: 'timeline',
+    label: 'Timeline',
+    prompt: 'Show a chronological timeline of the key milestones and breakthroughs.',
+    visualType: 'timeline',
+    icon: 'timeline',
+  },
+  {
+    id: 'analogy',
+    label: 'Simpler Analogy',
+    prompt: 'Re-explain the core intuition using a simpler everyday analogy from what I already know.',
+    icon: 'analogy',
+  },
+  {
+    id: 'example',
+    label: 'Worked Example',
+    prompt: 'Walk through another concrete worked example step by step.',
+    icon: 'example',
+  },
+];
+
+function renderChipIcon(icon: SteeringChip['icon']) {
+  switch (icon) {
+    case 'map':
+      return <Globe2 className="h-3 w-3 text-sky-600 dark:text-sky-400" />;
+    case 'plot':
+      return <LineChart className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />;
+    case 'diagram':
+      return <GitFork className="h-3 w-3 text-violet-600 dark:text-violet-400" />;
+    case 'timeline':
+      return <Clock className="h-3 w-3 text-amber-600 dark:text-amber-400" />;
+    case 'analogy':
+      return <Lightbulb className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />;
+    case 'example':
+      return <Calculator className="h-3 w-3 text-rose-600 dark:text-rose-400" />;
+  }
+}
 
 export type PrimerDrawerProps = {
   profileId: string;
@@ -51,26 +126,60 @@ export function PrimerDrawer({
   onClose,
 }: PrimerDrawerProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [followUpDraft, setFollowUpDraft] = useState('');
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
-  const { primer, streamingBody, isStreaming, isFromCache, error, isMissingKeyError, regenerate } =
-    usePrimer({
-      profileId,
-      graphId,
-      sessionContext,
-      providerId,
-      modelId,
-      apiKey,
-      store,
-      mockChunkDelayMs,
-    });
+  const {
+    primer,
+    streamingBody,
+    isStreaming,
+    followUps,
+    streamingFollowUp,
+    isFollowUpStreaming,
+    isFromCache,
+    error,
+    isMissingKeyError,
+    regenerate,
+    askFollowUp,
+  } = usePrimer({
+    profileId,
+    graphId,
+    sessionContext,
+    providerId,
+    modelId,
+    apiKey,
+    store,
+    mockChunkDelayMs,
+  });
+
+  useEffect(() => {
+    if (followUps.length > 0 || isFollowUpStreaming) {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [followUps.length, isFollowUpStreaming, streamingFollowUp]);
 
   const providerMeta = PROVIDER_CATALOG[providerId];
   const visibleMarkdown = primer?.markdownBody ?? streamingBody;
+  const isBusy = isStreaming || isFollowUpStreaming;
+
+  const handleSubmitFollowUp = async () => {
+    const trimmed = followUpDraft.trim();
+    if (!trimmed || isBusy || !primer) return;
+    setFollowUpDraft('');
+    await askFollowUp(trimmed);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void handleSubmitFollowUp();
+    }
+  };
 
   return (
     <aside
       aria-label="Concept learning primer drawer"
-      className={`flex h-full w-full flex-col border-l border-slate-200 bg-white/96 shadow-xl backdrop-blur-md transition-[width] duration-200 dark:border-slate-800 dark:bg-slate-900/96 ${
+      className={`relative z-20 flex h-full w-full flex-col border-l border-slate-200 bg-white/96 shadow-xl backdrop-blur-md transition-[width] duration-200 dark:border-slate-800 dark:bg-slate-900/96 ${
         isExpanded ? 'sm:w-[640px] lg:w-[760px]' : 'sm:w-[480px] lg:w-[540px]'
       }`}
     >
@@ -98,13 +207,13 @@ export function PrimerDrawer({
                 <span>{providerMeta.shortLabel}</span>
               </button>
 
-              {isFromCache && !isStreaming && (
+              {isFromCache && !isBusy && (
                 <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                   Cached locally
                 </span>
               )}
 
-              {isStreaming && (
+              {isBusy && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
                   Streaming...
@@ -121,7 +230,7 @@ export function PrimerDrawer({
             <button
               type="button"
               onClick={() => void regenerate()}
-              disabled={isStreaming}
+              disabled={isBusy}
               className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label="Regenerate concept primer"
               title="Regenerate primer"
@@ -149,8 +258,8 @@ export function PrimerDrawer({
         </div>
 
         <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-          Expository mode builds your mental model (0 mastery credit). Earn proficiency by explaining
-          causal mechanisms in the Socratic Challenge.
+          Interactive expository mode (0 mastery credit). Ask follow-ups or request maps, plots,
+          diagrams, and timelines below—then earn mastery in Socratic Challenge.
         </p>
       </div>
 
@@ -169,7 +278,7 @@ export function PrimerDrawer({
           </div>
         )}
 
-        {error && !isStreaming && (
+        {error && !isBusy && (
           <div
             role="alert"
             className="rounded-xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200"
@@ -205,18 +314,119 @@ export function PrimerDrawer({
         {visibleMarkdown && (
           <RichMessageContent content={visibleMarkdown} variant="assistant" />
         )}
+
+        {/* Interactive Learner-Steered Follow-Up Thread */}
+        {(followUps.length > 0 || isFollowUpStreaming) && (
+          <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
+              Guided Exploration
+            </div>
+
+            {followUps.map((msg, idx) => {
+              const isUser = msg.role === 'user';
+              return (
+                <div
+                  key={`${msg.timestamp}-${idx}`}
+                  className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                      isUser
+                        ? 'rounded-br-sm bg-teal-600 text-white shadow-xs dark:bg-teal-500'
+                        : 'w-full rounded-bl-sm border border-slate-200 bg-slate-50/90 text-slate-700 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200'
+                    }`}
+                  >
+                    <div
+                      className={`mb-1 text-[10px] font-semibold tracking-wider uppercase ${
+                        isUser ? 'text-teal-100/90' : 'text-teal-700 dark:text-teal-300'
+                      }`}
+                    >
+                      {isUser ? 'You' : 'Expository Guide'}
+                    </div>
+                    <RichMessageContent
+                      content={msg.content}
+                      variant={isUser ? 'user' : 'assistant'}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+
+            {isFollowUpStreaming && (
+              <div className="flex justify-start">
+                <div className="w-full rounded-2xl rounded-bl-sm border border-teal-200 bg-teal-50/50 px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700 dark:border-teal-500/30 dark:bg-teal-950/25 dark:text-slate-200">
+                  <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-teal-700 uppercase dark:text-teal-300">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Expository Guide streaming...</span>
+                  </div>
+                  {streamingFollowUp ? (
+                    <RichMessageContent content={streamingFollowUp} variant="assistant" />
+                  ) : (
+                    <span className="text-slate-500 dark:text-slate-400">Preparing explanation...</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div ref={scrollEndRef} />
       </div>
 
-      {/* Footer CTA handing off to Socratic Challenge */}
-      <div className="border-t border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+      {/* Interactive Steering Controls + Follow-Up Composer + Challenge Handoff */}
+      <div className="space-y-2.5 border-t border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/70">
+        {/* One-Click Steering & Visual Request Chips */}
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Steer exposition and request visual figures"
+        >
+          {STEERING_CHIPS.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              disabled={isBusy || !primer}
+              onClick={() => void askFollowUp(chip.prompt, chip.visualType)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:border-teal-400 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-teal-400 dark:hover:text-teal-300"
+            >
+              {renderChipIcon(chip.icon)}
+              <span>{chip.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Free-Form Follow-Up Input */}
+        <div className="flex items-end gap-2">
+          <textarea
+            value={followUpDraft}
+            onChange={(event) => setFollowUpDraft(event.target.value)}
+            onKeyDown={handleKeyDown}
+            disabled={isBusy || !primer}
+            rows={1}
+            placeholder="Ask a follow-up or steer the lesson (e.g., 'Show a map', 'Explain simpler')..."
+            aria-label="Steer expository lesson"
+            className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+          />
+          <button
+            type="button"
+            onClick={() => void handleSubmitFollowUp()}
+            disabled={!followUpDraft.trim() || isBusy || !primer}
+            aria-label="Send expository question"
+            className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-xs transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400"
+          >
+            <Send className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Handoff CTA to earn mastery */}
         <button
           type="button"
           onClick={onStartChallenge}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
         >
-          <Sparkles className="h-4 w-4" />
+          <Sparkles className="h-3.5 w-3.5" />
           <span>Test Understanding · Launch {sessionContext.sessionMode} Session</span>
-          <ArrowRight className="h-4 w-4" />
+          <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>
     </aside>

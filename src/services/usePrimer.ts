@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MissingApiKeyError, streamNodePrimer } from '../agents';
+import { MissingApiKeyError, streamNodePrimer, streamPrimerFollowUp } from '../agents';
 import { sampleFunctionSeries } from '../engine';
-import type { NodePrimer, ProviderId, SessionContext } from '../schema';
+import {
+  NodePrimerSchema,
+  type ChatMessage,
+  type NodePrimer,
+  type ProviderId,
+  type SessionContext,
+  type VisualBlockType,
+} from '../schema';
 import { getDefaultAtlasStore, type AtlasPersistenceStore } from '../storage';
 
 export { sampleFunctionSeries, type AtlasPersistenceStore };
@@ -18,8 +25,9 @@ export type UsePrimerOptions = {
 };
 
 /**
- * Orchestrates local IndexedDB caching and single-pass live streaming of
- * expository NodePrimers. Never mutates node proficiency or retention.
+ * Orchestrates local IndexedDB caching, single-pass live streaming, and interactive
+ * learner-steered follow-ups (including explicit map/plot/diagram/timeline requests)
+ * for expository NodePrimers. Never mutates node proficiency or retention.
  */
 export function usePrimer({
   profileId,
@@ -35,6 +43,9 @@ export function usePrimer({
   const [primer, setPrimer] = useState<NodePrimer | null>(null);
   const [streamingBody, setStreamingBody] = useState<string>('');
   const [isStreaming, setIsStreaming] = useState<boolean>(true);
+  const [followUps, setFollowUps] = useState<ChatMessage[]>([]);
+  const [streamingFollowUp, setStreamingFollowUp] = useState<string>('');
+  const [isFollowUpStreaming, setIsFollowUpStreaming] = useState<boolean>(false);
   const [isFromCache, setIsFromCache] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isMissingKeyError, setIsMissingKeyError] = useState<boolean>(false);
@@ -42,6 +53,10 @@ export function usePrimer({
   const abortRef = useRef<AbortController | null>(null);
   const latestContextRef = useRef<SessionContext>(sessionContext);
   latestContextRef.current = sessionContext;
+  const primerRef = useRef<NodePrimer | null>(null);
+  primerRef.current = primer;
+  const followUpsRef = useRef<ChatMessage[]>([]);
+  followUpsRef.current = followUps;
 
   const targetNodeId = sessionContext.targetNode.id;
   const audienceLevel = sessionContext.pedagogicalConstraints.audienceLevel;
@@ -52,7 +67,12 @@ export function usePrimer({
     abortRef.current = controller;
 
     setPrimer(null);
+    primerRef.current = null;
     setStreamingBody('');
+    setFollowUps([]);
+    followUpsRef.current = [];
+    setStreamingFollowUp('');
+    setIsFollowUpStreaming(false);
     setIsStreaming(true);
     setIsFromCache(false);
     setError(null);
@@ -77,7 +97,10 @@ export function usePrimer({
 
       await persistence.savePrimerForNode(profileId, graphId, generated);
       setPrimer(generated);
+      primerRef.current = generated;
       setStreamingBody(generated.markdownBody);
+      setFollowUps(generated.followUps);
+      followUpsRef.current = generated.followUps;
       setIsFromCache(false);
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
@@ -94,11 +117,104 @@ export function usePrimer({
     }
   }, [apiKey, graphId, mockChunkDelayMs, modelId, persistence, profileId, providerId]);
 
+  const askFollowUp = useCallback(
+    async (rawRequest: string, requestedVisualType?: VisualBlockType) => {
+      const trimmed = rawRequest.trim();
+      const activePrimer = primerRef.current;
+      if (!trimmed || !activePrimer || isStreaming || isFollowUpStreaming) return;
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      const userMsg: ChatMessage = {
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date().toISOString(),
+      };
+
+      const historyBefore = followUpsRef.current;
+      const withUser = [...historyBefore, userMsg];
+      setFollowUps(withUser);
+      followUpsRef.current = withUser;
+      setStreamingFollowUp('');
+      setIsFollowUpStreaming(true);
+      setError(null);
+      setIsMissingKeyError(false);
+
+      try {
+        const reply = await streamPrimerFollowUp({
+          context: latestContextRef.current,
+          primerMarkdown: activePrimer.markdownBody,
+          followUpHistory: historyBefore,
+          userRequest: trimmed,
+          requestedVisualType,
+          providerId,
+          modelId,
+          apiKey,
+          signal: controller.signal,
+          mockChunkDelayMs,
+          onToken: (chunk) => {
+            if (!controller.signal.aborted) {
+              setStreamingFollowUp((prev) => prev + chunk);
+            }
+          },
+        });
+
+        if (controller.signal.aborted) return;
+
+        const assistantMsg: ChatMessage = {
+          role: 'assistant',
+          content: reply,
+          timestamp: new Date().toISOString(),
+        };
+
+        const updatedFollowUps = [...withUser, assistantMsg];
+        setFollowUps(updatedFollowUps);
+        followUpsRef.current = updatedFollowUps;
+        setStreamingFollowUp('');
+
+        const updatedPrimer = NodePrimerSchema.parse({
+          ...activePrimer,
+          followUps: updatedFollowUps,
+        });
+        setPrimer(updatedPrimer);
+        primerRef.current = updatedPrimer;
+        await persistence.savePrimerForNode(profileId, graphId, updatedPrimer);
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        if (err instanceof MissingApiKeyError) {
+          setIsMissingKeyError(true);
+        }
+        setError(err instanceof Error ? err.message : 'Failed to stream expository follow-up.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsFollowUpStreaming(false);
+        }
+      }
+    },
+    [
+      apiKey,
+      graphId,
+      isFollowUpStreaming,
+      isStreaming,
+      mockChunkDelayMs,
+      modelId,
+      persistence,
+      profileId,
+      providerId,
+    ],
+  );
+
   useEffect(() => {
     let cancelled = false;
     abortRef.current?.abort();
 
     setIsStreaming(true);
+    setStreamingFollowUp('');
+    setIsFollowUpStreaming(false);
     setError(null);
     setIsMissingKeyError(false);
 
@@ -109,7 +225,10 @@ export function usePrimer({
 
         if (cached && cached.audienceLevel === audienceLevel) {
           setPrimer(cached);
+          primerRef.current = cached;
           setStreamingBody(cached.markdownBody);
+          setFollowUps(cached.followUps);
+          followUpsRef.current = cached.followUps;
           setIsFromCache(true);
           setIsStreaming(false);
           return;
@@ -133,9 +252,13 @@ export function usePrimer({
     primer,
     streamingBody,
     isStreaming,
+    followUps,
+    streamingFollowUp,
+    isFollowUpStreaming,
     isFromCache,
     error,
     isMissingKeyError,
     regenerate: generateFresh,
+    askFollowUp,
   };
 }

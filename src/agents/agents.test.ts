@@ -10,17 +10,20 @@ import {
   ANTHROPIC_BROWSER_HEADERS,
   MissingApiKeyError,
   buildFrontierSystemPrompt,
+  buildPrimerFollowUpSystemPrompt,
   buildReviewSystemPrompt,
   buildScaffoldSystemPrompt,
   buildStreamingPrimerSystemPrompt,
   buildSystemPromptForMode,
   createLanguageModel,
+  detectRequestedVisualType,
   evaluateSessionTranscript,
   extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
   fetchAvailableModels,
   generateBridgeNodes,
   streamNodePrimer,
+  streamPrimerFollowUp,
   streamTutorTurn,
 } from './index';
 
@@ -436,5 +439,39 @@ describe('Streaming Expository Primer Agent', () => {
     expect(prompt).toContain('epistemic-visual');
     expect(prompt).toContain('Linear Algebra & Vector Spaces');
     expect(prompt).toContain('adult_expert');
+  });
+
+  it('detects explicit visual requests and streams steered Mock follow-ups with requested visual blocks', async () => {
+    expect(detectRequestedVisualType('Can you show me a map of this?')).toBe('map');
+    expect(detectRequestedVisualType('Plot the curve as parameters change')).toBe('plot');
+    expect(detectRequestedVisualType('Draw a step-by-step diagram')).toBe('diagram');
+    expect(detectRequestedVisualType('Give me a chronological timeline')).toBe('timeline');
+    expect(detectRequestedVisualType('Explain with a simpler analogy')).toBeUndefined();
+
+    const mapDirectivePrompt = buildPrimerFollowUpSystemPrompt(makeContext(), 'map');
+    expect(mapDirectivePrompt).toContain('EXPLICIT VISUAL REQUEST (MAP)');
+    expect(mapDirectivePrompt).toContain('"type":"map"');
+
+    const mapReply = await streamPrimerFollowUp({
+      context: makeContext(),
+      primerMarkdown: '## Primer\nOverview.',
+      followUpHistory: [],
+      userRequest: 'Show me a map for this topic',
+      requestedVisualType: 'map',
+      providerId: 'mock',
+      mockChunkDelayMs: 0,
+    });
+    expect(mapReply).toContain('```epistemic-visual');
+    expect(mapReply).toContain('"type":"map"');
+
+    const plotReply = await streamPrimerFollowUp({
+      context: makeContext(),
+      primerMarkdown: '## Primer\nOverview.',
+      followUpHistory: [],
+      userRequest: 'Plot how steepness affects the curve',
+      providerId: 'mock',
+      mockChunkDelayMs: 0,
+    });
+    expect(plotReply).toContain('"type":"plot"');
   });
 });

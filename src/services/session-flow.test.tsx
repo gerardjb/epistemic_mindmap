@@ -551,6 +551,29 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     );
     expect(cached?.nodeId).toBe(targetId);
 
+    // Interactive steering: click "Show Map" chip to explicitly request an offline vector map
+    await import('../components/visuals/MapBlock');
+    const showMapBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Show Map'),
+    );
+    expect(showMapBtn).toBeDefined();
+
+    await act(async () => {
+      showMapBtn!.click();
+    });
+    await flushPromises(8);
+
+    // Follow-up streamed an inline map and persisted followUps in cached primer (still 0 mastery credit!)
+    expect(container.textContent).toContain('Guided Exploration');
+    expect(container.textContent).toContain('Global Research & Impact Footprint');
+    const cachedAfterSteer = await store.getPrimerForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      targetId,
+    );
+    expect(cachedAfterSteer?.followUps).toHaveLength(2);
+    expect(latestAtlas.activeGraph.nodes.find((n) => n.id === targetId)?.proficiency.score).toBe(0);
+
     // Handoff to Socratic ChallengeDrawer
     const handoffBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
       btn.textContent?.includes('Test Understanding'),

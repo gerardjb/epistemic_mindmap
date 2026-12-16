@@ -9,6 +9,7 @@ import {
   UnsupportedCartridgeVersionError,
   deserializeCartridge,
   migrateGraphCartridge,
+  parseVisualBlockLenient,
   serializeCartridge,
   type KnowledgeGraph,
 } from './index';
@@ -252,5 +253,73 @@ describe('SessionContextSchema and CartographerDiffSchema', () => {
         reasoningQuality: 5,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('parseVisualBlockLenient (real-world LLM visual JSON resilience)', () => {
+  it('normalizes messy LLM map JSON (global region, blue color, lng alias, trailing comma)', () => {
+    const raw = `{
+      // Nemotron-style map output
+      "type": "map",
+      "title": "Transformer Research Centers",
+      "region": "Global",
+      "markers": [
+        { "name": "Mountain View", "lng": -122.08, "lat": "37.39", "description": "Attention paper", "emphasis": "major" },
+        { "label": "Toronto", "longitude": -79.38, "latitude": 43.65, "note": "Deep learning hub" },
+      ],
+      "routes": [
+        { "label": "Collaboration", "coordinates": [[-122.08, 37.39], [-79.38, 43.65]], "color": "blue", "dashed": true },
+      ],
+    }`;
+
+    const parsed = parseVisualBlockLenient(raw);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.type).toBe('map');
+    if (parsed?.type === 'map') {
+      expect(parsed.region).toBe('world');
+      expect(parsed.markers).toHaveLength(2);
+      expect(parsed.markers[0]?.label).toBe('Mountain View');
+      expect(parsed.markers[0]?.lon).toBe(-122.08);
+      expect(parsed.markers[0]?.lat).toBe(37.39);
+      expect(parsed.routes[0]?.color).toBe('sky');
+    }
+  });
+
+  it('normalizes plot nullish domains, color synonyms, and diagram source/target aliases', () => {
+    const plot = parseVisualBlockLenient(
+      JSON.stringify({
+        type: 'plot',
+        title: 'Curve',
+        caption: null,
+        xDomain: [-4, 4],
+        yDomain: null,
+        sliders: [{ name: 'a', label: 'Gain', min: 1, max: 5, default: 2 }],
+        series: [{ name: 'Sigmoid', fn: '1 / (1 + exp(-a * x))', color: 'green', style: 'curve' }],
+      }),
+    );
+    expect(plot?.type).toBe('plot');
+    if (plot?.type === 'plot') {
+      expect(plot.series[0]?.color).toBe('emerald');
+      expect(plot.sliders[0]?.defaultValue).toBe(2);
+    }
+
+    const diagram = parseVisualBlockLenient(
+      JSON.stringify({
+        type: 'diagram',
+        title: 'Flow',
+        layout: 'top-down',
+        nodes: [
+          { id: 'a', title: 'Input' },
+          { id: 'b', title: 'Output' },
+        ],
+        edges: [{ source: 'a', target: 'b', label: 'maps to' }],
+      }),
+    );
+    expect(diagram?.type).toBe('diagram');
+    if (diagram?.type === 'diagram') {
+      expect(diagram.layout).toBe('vertical');
+      expect(diagram.edges[0]?.from).toBe('a');
+      expect(diagram.edges[0]?.to).toBe('b');
+    }
   });
 });

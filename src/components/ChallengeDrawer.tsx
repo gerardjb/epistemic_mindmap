@@ -184,7 +184,7 @@ export function ChallengeDrawer({
   return (
     <aside
       aria-label="Socratic challenge drawer"
-      className="flex h-full w-full flex-col border-l border-slate-200 bg-white/95 shadow-xl backdrop-blur-md sm:w-[460px] lg:w-[500px] dark:border-slate-800 dark:bg-slate-900/95"
+      className="relative z-20 flex h-full w-full flex-col border-l border-slate-200 bg-white/95 shadow-xl backdrop-blur-md sm:w-[460px] lg:w-[500px] dark:border-slate-800 dark:bg-slate-900/95"
     >
       {/* Header */}
       <div className="border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">

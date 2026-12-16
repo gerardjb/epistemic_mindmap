@@ -148,6 +148,7 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
       audienceLevel: 'adult_expert',
       title: 'Bayesian Inference Primer',
       markdownBody: '## Bridge From What You Know\nPosterior combines prior and likelihood.',
+      followUps: [],
       generatedByProvider: 'mock',
       generatedAt: '2026-12-10T15:02:00Z',
     });

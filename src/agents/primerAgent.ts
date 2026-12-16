@@ -1,10 +1,12 @@
-import { streamText } from 'ai';
+import { streamText, type ModelMessage } from 'ai';
 import {
   NodePrimerSchema,
   SessionContextSchema,
+  type ChatMessage,
   type NodePrimer,
   type ProviderId,
   type SessionContext,
+  type VisualBlockType,
 } from '../schema';
 import { streamMockText } from './mockAgent';
 import {
@@ -489,7 +491,366 @@ export async function streamNodePrimer({
     audienceLevel: validatedContext.pedagogicalConstraints.audienceLevel,
     title: deriveTitleFromMarkdown(cleanedBody, validatedContext.targetNode.label),
     markdownBody: cleanedBody,
+    followUps: [],
     generatedByProvider: providerId,
     generatedAt,
   });
+}
+
+const VISUAL_SCHEMA_SNIPPET: Record<VisualBlockType, string> = {
+  map: 'MUST include a fenced ```epistemic-visual JSON block with `{"type":"map","title":"...","caption":"...","region":"world"|"eurasia"|"mediterranean"|"europe"|"asia"|"middle_east"|"africa"|"americas"|"custom","markers":[{"label":"City/Site","lon":0,"lat":0,"note":"...","emphasis":"primary"}],"routes":[{"label":"Route","coordinates":[[lon1,lat1],[lon2,lat2]],"dashed":false,"color":"amber"}]}` using accurate real-world `[lon, lat]` coordinates.',
+  plot: 'MUST include a fenced ```epistemic-visual JSON block with `{"type":"plot","title":"...","caption":"...","xLabel":"x","yLabel":"y","xDomain":[-5,5],"sliders":[{"name":"a","label":"Parameter a","min":-2,"max":2,"step":0.25,"defaultValue":1}],"series":[{"label":"f(x)","expression":"a * x","style":"line","color":"indigo"}]}` (supported ops: `+ - * / ^ sin cos tan exp log ln sqrt abs tanh sigmoid relu min max pi e`).',
+  diagram:
+    'MUST include a fenced ```epistemic-visual JSON block with `{"type":"diagram","title":"...","caption":"...","layout":"horizontal"|"vertical"|"cycle","nodes":[{"id":"n1","label":"...","sublabel":"...","emphasis":"anchor"|"neutral"|"target"}],"edges":[{"from":"n1","to":"n2","label":"..."}]}`.',
+  timeline:
+    'MUST include a fenced ```epistemic-visual JSON block with `{"type":"timeline","title":"...","caption":"...","events":[{"dateLabel":"...","title":"...","summary":"...","highlight":true}]}`.',
+};
+
+/**
+ * Infers an explicit visual figure request from natural-language learner prompts
+ * (e.g., "show me a map", "plot the function", "draw a diagram", "make a timeline").
+ */
+export function detectRequestedVisualType(userPrompt: string): VisualBlockType | undefined {
+  const lower = userPrompt.toLowerCase();
+  if (/\b(map|geographic|geography|where .* (happen|located)|route|regions?)\b/.test(lower)) {
+    return 'map';
+  }
+  if (/\b(plot|graph|curve|chart|slider|equation plot|visualize .* function)\b/.test(lower)) {
+    return 'plot';
+  }
+  if (/\b(timeline|chronolog|milestones?|history of|evolution over time)\b/.test(lower)) {
+    return 'timeline';
+  }
+  if (/\b(diagram|flowchart|pipeline|architecture|visual flow|step-by-step flow)\b/.test(lower)) {
+    return 'diagram';
+  }
+  return undefined;
+}
+
+export function buildPrimerFollowUpSystemPrompt(
+  context: SessionContext,
+  requestedVisual?: VisualBlockType,
+): string {
+  const visualDirective = requestedVisual
+    ? [
+        `EXPLICIT VISUAL REQUEST (${requestedVisual.toUpperCase()}):`,
+        `- The learner explicitly asked for a ${requestedVisual}. Your response ${VISUAL_SCHEMA_SNIPPET[requestedVisual]}`,
+        '- Valid JSON only inside the ```epistemic-visual fence (no comments or trailing commas), accompanied by 2–4 concise explanatory sentences.',
+      ].join('\n')
+    : [
+        'OPTIONAL INLINE VISUALS:',
+        '- Whenever a visual figure clarifies the learner’s question, you may embed a compact fenced ```epistemic-visual JSON block (`type`: `"map"`, `"plot"`, `"diagram"`, or `"timeline"`).',
+      ].join('\n');
+
+  return [
+    'You are the Epistemic Atlas Interactive Expository Tutor (Learn Mode).',
+    'MISSION: Answer the learner’s follow-up question directly, clearly, and adaptively so they can steer their own conceptual understanding—using analogies, worked examples, equations, or requested visual figures.',
+    '',
+    AUDIENCE_REGISTER_GUIDANCE[context.pedagogicalConstraints.audienceLevel],
+    '',
+    'STYLE & RULES:',
+    '- Unlike Socratic Challenge mode, here you SHOULD explain clearly, give direct clarifying answers, and adapt depth/angle to what the learner asked for.',
+    '- Keep replies focused and scannable (2–5 concise sentences or bullets, plus LaTeX `$...$` / `$$...$$` where helpful).',
+    '- Connect back to the learner’s owned anchor concepts when useful.',
+    '- NEVER invent numeric proficiency scores or graph coordinates.',
+    '',
+    visualDirective,
+    '',
+    formatTargetNodeBlock(context),
+    '',
+    formatAnchorNodesBlock(context),
+  ].join('\n');
+}
+
+function buildMockPrimerFollowUp(
+  context: SessionContext,
+  userRequest: string,
+  requestedVisual?: VisualBlockType,
+): string {
+  const { targetNode, anchorNodes } = context;
+  const primaryAnchor = anchorNodes[0];
+  const resolvedVisual = requestedVisual ?? detectRequestedVisualType(userRequest);
+
+  if (resolvedVisual === 'map') {
+    const isHistory = /(silk|roman|egypt|mesopotamia|greece|history|trade|empire)/i.test(
+      `${targetNode.id} ${targetNode.label}`,
+    );
+    const mapJson = isHistory
+      ? JSON.stringify({
+          type: 'map',
+          title: `Geographic Context: ${targetNode.label}`,
+          caption: 'Hover or click markers to explore regional connections (offline vector map).',
+          region: 'mediterranean',
+          markers: [
+            { label: 'Athens', lon: 23.73, lat: 37.98, note: 'Classical civic & maritime center', emphasis: 'primary' },
+            { label: 'Rome', lon: 12.49, lat: 41.9, note: 'Imperial administrative & engineering hub', emphasis: 'primary' },
+            { label: 'Alexandria', lon: 29.92, lat: 31.2, note: 'Mediterranean scholarship & grain port', emphasis: 'primary' },
+            { label: 'Babylon', lon: 44.42, lat: 32.54, note: 'Mesopotamian river-valley crossroads', emphasis: 'secondary' },
+          ],
+          routes: [
+            {
+              label: 'Regional Exchange Corridor',
+              coordinates: [
+                [44.42, 32.54],
+                [29.92, 31.2],
+                [23.73, 37.98],
+                [12.49, 41.9],
+              ],
+              dashed: false,
+              color: 'amber',
+            },
+          ],
+        })
+      : JSON.stringify({
+          type: 'map',
+          title: `Global Research & Impact Footprint: ${targetNode.label}`,
+          caption: 'Key global centers where foundational ideas behind this field converged (offline vector map).',
+          region: 'world',
+          markers: [
+            { label: 'Toronto', lon: -79.38, lat: 43.65, note: 'Deep learning & neural representation milestones', emphasis: 'primary' },
+            { label: 'London', lon: -0.12, lat: 51.51, note: 'Statistical inference & reinforcement learning hubs', emphasis: 'primary' },
+            { label: 'San Francisco', lon: -122.42, lat: 37.77, note: 'Large-scale transformer & systems breakthroughs', emphasis: 'primary' },
+            { label: 'Zurich', lon: 8.54, lat: 47.37, note: 'Sequence modeling & mathematical foundations', emphasis: 'secondary' },
+          ],
+          routes: [
+            {
+              label: 'Idea Diffusion',
+              coordinates: [
+                [-122.42, 37.77],
+                [-79.38, 43.65],
+                [-0.12, 51.51],
+                [8.54, 47.37],
+              ],
+              dashed: true,
+              color: 'indigo',
+            },
+          ],
+        });
+
+    return [
+      `Here is a geographic view anchoring **${targetNode.label}** in spatial context:`,
+      '',
+      '```epistemic-visual',
+      mapJson,
+      '```',
+      '',
+      'Click any city pin to inspect its role. Notice how physical geography and hub connectivity shaped how ideas and practices propagated.',
+    ].join('\n');
+  }
+
+  if (resolvedVisual === 'plot') {
+    const plotJson = JSON.stringify({
+      type: 'plot',
+      title: `Interactive Sensitivity Plot: ${targetNode.label}`,
+      caption: 'Drag the gain k and shift b to observe how the response curve changes.',
+      xLabel: 'Input x',
+      yLabel: 'Output f(x)',
+      xDomain: [-6, 6],
+      yDomain: [-0.2, 1.2],
+      sliders: [
+        { name: 'k', label: 'Steepness (k)', min: 0.25, max: 3, step: 0.25, defaultValue: 1 },
+        { name: 'b', label: 'Threshold Shift (b)', min: -3, max: 3, step: 0.5, defaultValue: 0 },
+      ],
+      series: [
+        {
+          label: 'Response σ(k(x − b))',
+          expression: '1 / (1 + exp(-k * (x - b)))',
+          style: 'line',
+          color: 'indigo',
+        },
+        {
+          label: 'Sensitivity Slope',
+          expression: 'k * (1 / (1 + exp(-k * (x - b)))) * (1 - 1 / (1 + exp(-k * (x - b))))',
+          style: 'area',
+          color: 'emerald',
+        },
+      ],
+      annotations: [],
+    });
+
+    return [
+      `Here is an interactive curve illustrating how **${targetNode.label}** responds as key parameters shift:`,
+      '',
+      '```epistemic-visual',
+      plotJson,
+      '```',
+      '',
+      'Notice how increasing steepness $k$ sharpens the transition around $x = b$ while concentrating the sensitivity peak into a narrower band.',
+    ].join('\n');
+  }
+
+  if (resolvedVisual === 'timeline') {
+    const timelineJson = JSON.stringify({
+      type: 'timeline',
+      title: `Evolution of ${targetNode.label}`,
+      events: [
+        {
+          dateLabel: 'Stage 1',
+          title: 'Initial Problem Formulation',
+          summary: `Early practitioners ran into limits of prior methods like ${primaryAnchor?.label ?? 'classical baselines'}.`,
+          highlight: false,
+        },
+        {
+          dateLabel: 'Stage 2',
+          title: 'Core Conceptual Breakthrough',
+          summary: targetNode.summary,
+          highlight: true,
+        },
+        {
+          dateLabel: 'Stage 3',
+          title: 'Modern Scaling & Refinement',
+          summary: `Engineers and researchers refined boundary cases to make ${targetNode.label} robust at scale.`,
+          highlight: true,
+        },
+      ],
+    });
+
+    return [
+      `Here is how the core ideas behind **${targetNode.label}** evolved step by step:`,
+      '',
+      '```epistemic-visual',
+      timelineJson,
+      '```',
+      '',
+      'Each stage directly solved a concrete bottleneck left behind by the previous era.',
+    ].join('\n');
+  }
+
+  if (resolvedVisual === 'diagram') {
+    const diagramJson = JSON.stringify({
+      type: 'diagram',
+      title: `Mechanism Flow: ${targetNode.label}`,
+      layout: 'horizontal',
+      nodes: [
+        { id: 'in', label: primaryAnchor?.label ?? 'Inputs', sublabel: 'Known starting state', emphasis: 'anchor' },
+        { id: 'rule', label: 'Core Constraint', sublabel: 'Governing trade-off', emphasis: 'neutral' },
+        { id: 'out', label: targetNode.label, sublabel: 'Resulting behavior', emphasis: 'target' },
+      ],
+      edges: [
+        { from: 'in', to: 'rule', label: 'feeds' },
+        { from: 'rule', to: 'out', label: 'drives' },
+      ],
+    });
+
+    return [
+      `Here is the step-by-step mechanism diagram for **${targetNode.label}**:`,
+      '',
+      '```epistemic-visual',
+      diagramJson,
+      '```',
+      '',
+      'Follow the arrows from left to right: altering the middle constraint directly shifts the resulting behavior on the right.',
+    ].join('\n');
+  }
+
+  if (/\b(simpler|analogy|eli5|everyday|intuition)\b/i.test(userRequest)) {
+    return [
+      `Think of **${targetNode.label}** like tuning a spotlight in a crowded room:`,
+      '',
+      `- Your prior anchor (**${primaryAnchor?.label ?? 'familiar intuition'}**) gives you the room layout.`,
+      `- **${targetNode.label}** decides *how tightly to focus* versus *how broadly to scan*—too tight misses context, too wide blurs everything together.`,
+      `- Formally: ${targetNode.summary}`,
+    ].join('\n');
+  }
+
+  if (/\b(example|worked|concrete|numbers|step by step)\b/i.test(userRequest)) {
+    return [
+      `Let’s walk through a concrete worked example of **${targetNode.label}**:`,
+      '',
+      `1. **Baseline setup:** Start from a simple case grounded in ${primaryAnchor?.label ?? 'basic intuition'}.`,
+      '2. **Perturb one variable:** Double the main scale parameter while holding constraints fixed.',
+      `3. **Result:** The governing mechanism of **${targetNode.label}** compensates automatically—unless you cross its saturation/stability boundary, where errors grow sharply.`,
+    ].join('\n');
+  }
+
+  return [
+    `Great question about **${targetNode.label}**.`,
+    '',
+    `Building directly from **${primaryAnchor?.label ?? 'first principles'}**: ${targetNode.summary}`,
+    '',
+    'If you want to inspect this visually, click **Show Map**, **Plot Curve**, **Flow Diagram**, or **Timeline** below—or click **Test Understanding** whenever you are ready to earn mastery in Socratic Challenge mode!',
+  ].join('\n');
+}
+
+export type StreamPrimerFollowUpOptions = {
+  context: SessionContext;
+  primerMarkdown: string;
+  followUpHistory: readonly ChatMessage[];
+  userRequest: string;
+  requestedVisualType?: VisualBlockType;
+  providerId: ProviderId;
+  modelId?: string;
+  apiKey?: string | null;
+  signal?: AbortSignal;
+  onToken?: (chunk: string) => void;
+  mockChunkDelayMs?: number;
+};
+
+/**
+ * Streams an interactive learner-steered follow-up inside `PrimerDrawer` (supporting
+ * explicit requests for maps, plots, diagrams, timelines, simpler analogies, or worked examples).
+ */
+export async function streamPrimerFollowUp({
+  context,
+  primerMarkdown,
+  followUpHistory,
+  userRequest,
+  requestedVisualType,
+  providerId,
+  modelId,
+  apiKey,
+  signal,
+  onToken,
+  mockChunkDelayMs,
+}: StreamPrimerFollowUpOptions): Promise<string> {
+  const validatedContext = SessionContextSchema.parse(context);
+  const resolvedVisual = requestedVisualType ?? detectRequestedVisualType(userRequest);
+
+  if (providerId === 'mock') {
+    const reply = buildMockPrimerFollowUp(validatedContext, userRequest, resolvedVisual);
+    return streamMockText(reply, {
+      onToken,
+      signal,
+      chunkDelayMs: mockChunkDelayMs ?? 4,
+    });
+  }
+
+  const model = createLanguageModel({
+    providerId,
+    modelId,
+    apiKey,
+  });
+
+  const system = buildPrimerFollowUpSystemPrompt(validatedContext, resolvedVisual);
+  const modelMessages: ModelMessage[] = [
+    {
+      role: 'assistant',
+      content: primerMarkdown,
+    },
+    ...followUpHistory.map((msg) => ({
+      role: msg.role,
+      content: msg.content,
+    })),
+    {
+      role: 'user',
+      content: userRequest,
+    },
+  ];
+
+  const result = streamText({
+    model,
+    system,
+    messages: modelMessages,
+    abortSignal: signal,
+    temperature: 0.45,
+    maxOutputTokens: 1200,
+  });
+
+  let fullText = '';
+  for await (const delta of result.textStream) {
+    fullText += delta;
+    onToken?.(delta);
+  }
+
+  return fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 }

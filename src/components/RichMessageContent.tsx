@@ -4,7 +4,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import { VisualBlockSchema, type VisualBlock } from '../schema';
+import { parseVisualBlockLenient, type VisualBlock } from '../schema';
 import { VisualBlockRenderer } from './visuals/VisualBlockRenderer';
 
 export type RichSegment =
@@ -36,7 +36,7 @@ export function stripThinkBlocks(raw: string): string {
 export function splitRichSegments(rawMarkdown: string): RichSegment[] {
   const cleaned = stripThinkBlocks(rawMarkdown);
   const segments: RichSegment[] = [];
-  const fenceStartRe = /```epistemic-visual[ \t]*\r?\n/gi;
+  const fenceStartRe = /```[ \t]*epistemic-visual[ \t]*\r?\n/gi;
 
   let cursor = 0;
   let match: RegExpExecArray | null;
@@ -61,14 +61,9 @@ export function splitRichSegments(rawMarkdown: string): RichSegment[] {
     }
 
     const rawJson = cleaned.slice(contentStart, closingIdx).trim();
-    try {
-      const parsed: unknown = JSON.parse(rawJson);
-      const validated = VisualBlockSchema.safeParse(parsed);
-      if (validated.success) {
-        segments.push({ kind: 'visual_block', block: validated.data });
-      }
-    } catch {
-      // Gracefully skip malformed visual JSON without disrupting surrounding prose
+    const block = parseVisualBlockLenient(rawJson);
+    if (block) {
+      segments.push({ kind: 'visual_block', block });
     }
 
     cursor = closingIdx + 3;
