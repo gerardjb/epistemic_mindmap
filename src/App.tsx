@@ -58,6 +58,7 @@ export function App() {
     closeChallenge,
     applySessionEvaluation,
     addProposedCandidatesToGraph,
+    removeNode,
     exploreFreeformTopic,
     exportActiveCartridge,
     importCartridgeFromJson,
@@ -246,6 +247,7 @@ export function App() {
             sessionContext={selectedSessionContext}
             sessionHistory={selectedNodeSessions}
             onStartSession={() => openChallengeForNode(selectedNode.id)}
+            onRemoveNode={() => void removeNode(selectedNode.id)}
             onClose={() => selectNode(null)}
           />
         )}

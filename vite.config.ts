@@ -8,6 +8,28 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('react-force-graph-2d') || id.includes('force-graph') || id.includes('d3-')) {
+            return 'force-graph-vendor';
+          }
+          if (id.includes('@ai-sdk') || id.includes('/ai/') || id.includes('\\ai\\')) {
+            return 'ai-sdk-vendor';
+          }
+          if (id.includes('dexie') || id.includes('zod')) {
+            return 'storage-schema-vendor';
+          }
+          if (id.includes('react-dom') || id.includes('/react/') || id.includes('\\react\\')) {
+            return 'react-vendor';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     environmentOptions: {

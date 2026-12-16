@@ -347,6 +347,78 @@ export function computeLinkDistancePx(weight: number): number {
 }
 
 /**
+ * Pure helper computing effective force-directed link distance using cached 384-dim
+ * embeddings when both endpoints are embedded, blended with static edge weight.
+ */
+export function computeEffectiveLinkDistancePx(
+  weight: number,
+  sourceNode?: Pick<KnowledgeNode, 'embedding'>,
+  targetNode?: Pick<KnowledgeNode, 'embedding'>,
+): number {
+  const baseWeight = clamp01(weight);
+  if (
+    sourceNode?.embedding &&
+    targetNode?.embedding &&
+    sourceNode.embedding.length > 0 &&
+    sourceNode.embedding.length === targetNode.embedding.length
+  ) {
+    const sim = clamp01(cosineSimilarity(sourceNode.embedding, targetNode.embedding));
+    const blended = baseWeight * 0.45 + sim * 0.55;
+    return computeLinkDistancePx(blended);
+  }
+  return computeLinkDistancePx(baseWeight);
+}
+
+export const RADIAL_SCAFFOLD_BOUNDARY_PX = 155;
+export const RADIAL_FRONTIER_OUTER_PX = 285;
+
+/**
+ * Deterministic radial target radius (in canvas px around the visited center of mass)
+ * projecting each node into 2D space according to its mastery and live semantic distance:
+ * - VISITED nodes cluster inside the core (0..68px; higher proficiency => closer to center).
+ * - UNVISITED SCAFFOLD nodes (< 0.35) sit in the inner scaffold band (95..155px).
+ * - UNVISITED FRONTIER nodes (>= 0.35) project outward into the frontier ring (165..285px).
+ */
+export function computeRadialTargetRadiusPx(
+  node: Pick<KnowledgeNode, 'status' | 'proficiency'>,
+  metrics: Pick<ComputedNodeMetrics, 'semanticDistance' | 'recommendedMode'>,
+): number {
+  if (node.status === 'VISITED') {
+    const score = clamp01(node.proficiency.score);
+    return Math.round(18 + (1 - score) * 52);
+  }
+
+  const dist = clamp01(metrics.semanticDistance);
+  if (dist < SCAFFOLD_DISTANCE_THRESHOLD) {
+    const ratio = dist / SCAFFOLD_DISTANCE_THRESHOLD;
+    return Math.round(95 + ratio * (RADIAL_SCAFFOLD_BOUNDARY_PX - 95));
+  }
+
+  const frontierRatio = clamp01(
+    (dist - SCAFFOLD_DISTANCE_THRESHOLD) / (1 - SCAFFOLD_DISTANCE_THRESHOLD),
+  );
+  return Math.round(
+    RADIAL_SCAFFOLD_BOUNDARY_PX + 15 + frontierRatio * (RADIAL_FRONTIER_OUTER_PX - (RADIAL_SCAFFOLD_BOUNDARY_PX + 15)),
+  );
+}
+
+/**
+ * Pure helper removing a node and all incident edges so GraphSchema referential
+ * integrity is strictly preserved.
+ */
+export function removeNodeFromGraph(graph: KnowledgeGraph, nodeId: string): KnowledgeGraph {
+  if (!graph.nodes.some((n) => n.id === nodeId)) {
+    return graph;
+  }
+
+  return {
+    ...graph,
+    nodes: graph.nodes.filter((node) => node.id !== nodeId),
+    edges: graph.edges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId),
+  };
+}
+
+/**
  * Pure helper that merges computed 384-dim node embeddings into a KnowledgeGraph
  * without mutating any other node or edge fields.
  */

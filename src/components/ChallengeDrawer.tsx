@@ -101,6 +101,29 @@ export type ChallengeDrawerProps = {
   onClose: () => void;
 };
 
+type ConfidenceLevel = 'guessing' | 'intuition' | 'solid';
+
+const CONFIDENCE_OPTIONS: Array<{ id: ConfidenceLevel; label: string }> = [
+  { id: 'guessing', label: 'Guessing' },
+  { id: 'intuition', label: 'Partial Intuition' },
+  { id: 'solid', label: 'Solid Mechanism' },
+];
+
+const QUICK_MICRO_PROBES = [
+  {
+    label: 'Transfer edge case',
+    prompt: 'Give me a novel transfer edge case to test my causal understanding of this concept.',
+  },
+  {
+    label: 'Challenge my assumption',
+    prompt: 'Challenge a hidden assumption in my reasoning with a counter-example question.',
+  },
+  {
+    label: 'Smaller guiding step',
+    prompt: 'I want to break this down further—ask me a smaller Socratic guiding question.',
+  },
+] as const;
+
 export function ChallengeDrawer({
   sessionContext,
   existingNodeIds,
@@ -114,6 +137,7 @@ export function ChallengeDrawer({
   onClose,
 }: ChallengeDrawerProps) {
   const [draft, setDraft] = useState('');
+  const [confidence, setConfidence] = useState<ConfidenceLevel | null>(null);
   const [addingCandidateId, setAddingCandidateId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -149,11 +173,19 @@ export function ChallengeDrawer({
   const modeStyle = MODE_STYLE[activeContext.sessionMode];
   const providerMeta = PROVIDER_CATALOG[providerId];
 
+  const isFrontierCalibrationReady =
+    activeContext.sessionMode === 'FRONTIER' &&
+    userTurnCount >= activeContext.pedagogicalConstraints.maxTurnsBeforeDiagnostic;
+
   const handleSubmit = async () => {
     const trimmed = draft.trim();
     if (!trimmed || isStreaming || isEvaluating) return;
+    const confidenceTag = confidence
+      ? `[Self-assessed confidence: ${CONFIDENCE_OPTIONS.find((c) => c.id === confidence)?.label}] `
+      : '';
     setDraft('');
-    await sendMessage(trimmed);
+    setConfidence(null);
+    await sendMessage(`${confidenceTag}${trimmed}`);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -506,6 +538,59 @@ export function ChallengeDrawer({
       {/* Composer & Session Evaluation Footer */}
       {!evaluation && (
         <div className="space-y-2.5 border-t border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+          {isFrontierCalibrationReady && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200"
+            >
+              <span className="font-medium">
+                Diagnostic calibration complete ({activeContext.pedagogicalConstraints.maxTurnsBeforeDiagnostic}/
+                {activeContext.pedagogicalConstraints.maxTurnsBeforeDiagnostic} turns) — ready to illuminate this node!
+              </span>
+            </div>
+          )}
+
+          {/* Micro-Assessment Confidence Pulse & Quick Socratic Probes */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Confidence self-check">
+              <span className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase dark:text-slate-500">
+                Confidence:
+              </span>
+              {CONFIDENCE_OPTIONS.map((opt) => {
+                const active = confidence === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isStreaming || isEvaluating}
+                    onClick={() => setConfidence((prev) => (prev === opt.id ? null : opt.id))}
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                      active
+                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-200'
+                        : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {QUICK_MICRO_PROBES.map((probe) => (
+                <button
+                  key={probe.label}
+                  type="button"
+                  disabled={isStreaming || isEvaluating || messages.length === 0}
+                  onClick={() => void sendMessage(probe.prompt)}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-indigo-400 dark:hover:text-indigo-300"
+                >
+                  {probe.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex items-end gap-2">
             <textarea
               value={draft}

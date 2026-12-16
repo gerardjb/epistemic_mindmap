@@ -439,5 +439,21 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     await flushPromises();
     expect(latestAtlas.profiles.length).toBe(initialCount);
     expect(latestAtlas.profiles.some((p) => p.profileId === created!.profileId)).toBe(false);
+
+    // Prune a node from the active atlas and verify persistence
+    const countBeforeRemove = latestAtlas.activeGraph.nodes.length;
+    const nodeToRemove = 'state_space_models';
+    await act(async () => {
+      await latestAtlas.removeNode(nodeToRemove);
+    });
+    await flushPromises();
+    expect(latestAtlas.activeGraph.nodes.length).toBe(countBeforeRemove - 1);
+    expect(latestAtlas.activeGraph.nodes.some((n) => n.id === nodeToRemove)).toBe(false);
+
+    const persistedAfterRemove = await store.getGraphForProfile(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+    );
+    expect(persistedAfterRemove?.nodes.some((n) => n.id === nodeToRemove)).toBe(false);
   });
 });

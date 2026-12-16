@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
+  RADIAL_FRONTIER_OUTER_PX,
+  RADIAL_SCAFFOLD_BOUNDARY_PX,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
   applyCartographerDiffToGraph,
   buildNodeEmbeddingText,
+  computeEffectiveLinkDistancePx,
   computeGraphMetrics,
   computeLinkDistancePx,
+  computeRadialTargetRadiusPx,
   mergeNodeEmbeddingsIntoGraph,
+  removeNodeFromGraph,
   type AddFreeformTopicResult,
   type ComputedNodeMetrics,
   type NodeVisualCategory,
@@ -44,7 +49,13 @@ import {
 } from './embedderClient';
 
 export type { ComputedNodeMetrics, EmbedderStatus, NodeVisualCategory };
-export { computeLinkDistancePx };
+export {
+  RADIAL_FRONTIER_OUTER_PX,
+  RADIAL_SCAFFOLD_BOUNDARY_PX,
+  computeEffectiveLinkDistancePx,
+  computeLinkDistancePx,
+  computeRadialTargetRadiusPx,
+};
 
 export type AtlasSummaryStats = {
   totalNodes: number;
@@ -715,10 +726,32 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       const updatedGraph = addCandidateNodesToGraph(currentGraph, targetNodeId, candidates);
       activeGraphRef.current = updatedGraph;
       setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
-      await store.saveGraphForProfile(activeProfile.profileId, updatedGraph);
+      await store.saveGraphForProfile(activeProfileRef.current.profileId, updatedGraph);
       return updatedGraph;
     },
-    [activeProfile.profileId, store],
+    [store],
+  );
+
+  const removeNode = useCallback(
+    async (nodeId: string): Promise<KnowledgeGraph> => {
+      const currentGraph = activeGraphRef.current;
+      const target = currentGraph.nodes.find((n) => n.id === nodeId);
+      if (!target) return currentGraph;
+
+      const updatedGraph = removeNodeFromGraph(currentGraph, nodeId);
+      activeGraphRef.current = updatedGraph;
+      setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
+      await store.saveGraphForProfile(activeProfileRef.current.profileId, updatedGraph);
+
+      setSelectedNodeId((prev) => (prev === nodeId ? null : prev));
+      setIsChallengeOpen(false);
+      setStatusNotice({
+        type: 'success',
+        message: `Removed "${target.label}" from "${updatedGraph.title}".`,
+      });
+      return updatedGraph;
+    },
+    [store],
   );
 
   /**
@@ -875,6 +908,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     closeChallenge,
     applySessionEvaluation,
     addProposedCandidatesToGraph,
+    removeNode,
     exploreFreeformTopic,
     exportActiveCartridge,
     exportActiveCartridgeJson,

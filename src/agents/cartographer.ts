@@ -43,6 +43,28 @@ export function buildCartographerSystemPrompt(
   ].join('\n');
 }
 
+const RAW_JSON_SCHEMA_INSTRUCTIONS = [
+  'Return ONLY a single raw JSON object (no markdown fences, no commentary) with this exact shape:',
+  '{',
+  '  "targetNodeId": "<string>",',
+  '  "reasoningQuality": 1 | 2 | 3 | 4,',
+  '  "demonstratedCausalReasoning": true | false,',
+  '  "usedMultipleChoiceOnly": true | false,',
+  '  "evidenceSummary": "<concise 1-2 sentence rubric summary>",',
+  '  "misconceptionsDetected": ["<string>"],',
+  '  "resolvedMisconceptions": ["<string>"],',
+  '  "proposedAdjacentNodes": [',
+  '    {',
+  '      "id": "<snake_case_id>",',
+  '      "label": "<Title>",',
+  '      "summary": "<1 sentence summary>",',
+  '      "relationToTarget": "prerequisite" | "analogous" | "related" | "extends",',
+  '      "rationale": "<why this is a valuable next node>"',
+  '    }',
+  '  ]',
+  '}',
+].join('\n');
+
 function formatTranscriptForCartographer(messages: readonly ChatMessage[]): string {
   if (messages.length === 0) {
     return '(Empty transcript)';
@@ -50,6 +72,85 @@ function formatTranscriptForCartographer(messages: readonly ChatMessage[]): stri
   return messages
     .map((msg, idx) => `[Turn ${idx + 1} | ${msg.role.toUpperCase()}]: ${msg.content}`)
     .join('\n\n');
+}
+
+function extractBalancedJsonObject(raw: string): string {
+  // Strip ```json ... ``` or ``` ... ``` fences if present
+  const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch?.[1] ? fenceMatch[1].trim() : raw.trim();
+
+  const start = candidate.indexOf('{');
+  if (start === -1) {
+    throw new Error('No JSON object found in model output.');
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < candidate.length; i += 1) {
+    const ch = candidate[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return candidate.slice(start, i + 1);
+      }
+    }
+  }
+
+  throw new Error('Unterminated JSON object in model output.');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Extracts and strictly validates a `CartographerDiff` from raw LLM text output
+ * (handling markdown code fences, prose preambles, and stringified discrete ratings).
+ */
+export function extractAndParseCartographerDiff(
+  rawText: string,
+  targetNodeId: string,
+): CartographerDiff {
+  const jsonSlice = extractBalancedJsonObject(rawText);
+  const parsedUnknown: unknown = JSON.parse(jsonSlice);
+
+  if (!isRecord(parsedUnknown)) {
+    throw new Error('Cartographer JSON output must be an object.');
+  }
+
+  const rawQuality = parsedUnknown.reasoningQuality;
+  const normalizedQuality =
+    typeof rawQuality === 'string' && /^[1-4]$/.test(rawQuality.trim())
+      ? Number(rawQuality.trim())
+      : rawQuality;
+
+  const rawCandidates = Array.isArray(parsedUnknown.proposedAdjacentNodes)
+    ? parsedUnknown.proposedAdjacentNodes.slice(0, 4)
+    : [];
+
+  return CartographerDiffSchema.parse({
+    ...parsedUnknown,
+    targetNodeId,
+    reasoningQuality: normalizedQuality,
+    proposedAdjacentNodes: rawCandidates,
+  });
 }
 
 export type EvaluateSessionTranscriptOptions = {
@@ -69,7 +170,9 @@ export class CartographerValidationError extends Error {
 
   constructor(attempts: number, lastCause: unknown) {
     const detail = lastCause instanceof Error ? lastCause.message : String(lastCause);
-    super(`Cartographer failed to produce a valid structured rubric after ${attempts} attempt(s): ${detail}`);
+    super(
+      `Cartographer failed to produce a valid structured rubric after ${attempts} attempt(s): ${detail}`,
+    );
     this.name = 'CartographerValidationError';
     this.attempts = attempts;
     this.lastCause = lastCause;
@@ -78,7 +181,10 @@ export class CartographerValidationError extends Error {
 
 /**
  * Evaluates a completed Socratic session transcript using Zod-validated structured output.
- * Retries automatically when a live model emits malformed or schema-invalid output.
+ * Primary path uses native Vercel AI SDK `Output.object({ schema })`.
+ * If a provider/model (e.g., free OpenRouter models) does not support strict JSON-schema
+ * output or fails validation, falls back automatically to raw JSON prompting + balanced
+ * JSON extraction validated through `CartographerDiffSchema`.
  */
 export async function evaluateSessionTranscript({
   context,
@@ -106,36 +212,50 @@ export async function evaluateSessionTranscript({
   const transcriptText = formatTranscriptForCartographer(messages);
   const totalAttempts = Math.max(1, maxRetries + 1);
   let lastError: unknown;
+  let useJsonTextFallback = false;
 
   for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
     const retryNote =
       attempt > 1
-        ? `\n\nPrevious attempt failed schema validation (${
+        ? `\n\nPrevious attempt failed (${
             lastError instanceof Error ? lastError.message : String(lastError)
           }). Return strictly valid JSON matching the schema with targetNodeId="${validatedContext.targetNode.id}".`
         : '';
 
     try {
-      const result = await generateText({
+      if (!useJsonTextFallback) {
+        const result = await generateText({
+          model,
+          output: Output.object({ schema: CartographerDiffSchema }),
+          system,
+          prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}":\n\n${transcriptText}${retryNote}`,
+          abortSignal: signal,
+          temperature: 0.2,
+        });
+
+        return CartographerDiffSchema.parse({
+          ...result.output,
+          targetNodeId: validatedContext.targetNode.id,
+        });
+      }
+
+      const fallbackResult = await generateText({
         model,
-        output: Output.object({ schema: CartographerDiffSchema }),
-        system,
-        prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}":\n\n${transcriptText}${retryNote}`,
+        system: `${system}\n\n${RAW_JSON_SCHEMA_INSTRUCTIONS}`,
+        prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}" and output ONLY valid JSON:\n\n${transcriptText}${retryNote}`,
         abortSignal: signal,
-        temperature: 0.2,
+        temperature: 0.15,
       });
 
-      const parsed = CartographerDiffSchema.parse({
-        ...result.output,
-        targetNodeId: validatedContext.targetNode.id,
-      });
-
-      return parsed;
+      return extractAndParseCartographerDiff(fallbackResult.text, validatedContext.targetNode.id);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         throw error;
       }
       lastError = error;
+      // Switch to raw JSON extraction fallback after the first structured-output failure
+      // so free/non-strict models can still emit valid CartographerDiff JSON.
+      useJsonTextFallback = true;
     }
   }
 

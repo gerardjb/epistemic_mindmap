@@ -15,6 +15,7 @@ import {
   buildSystemPromptForMode,
   createLanguageModel,
   evaluateSessionTranscript,
+  extractAndParseCartographerDiff,
   fetchAvailableModels,
   streamTutorTurn,
 } from './index';
@@ -291,5 +292,47 @@ describe('Live provider model discovery (fetchAvailableModels)', () => {
     await expect(
       fetchAvailableModels({ providerId: 'openai', apiKey: '', fetchImpl: googleFetch }),
     ).rejects.toThrow(MissingApiKeyError);
+  });
+});
+
+describe('Cartographer JSON extraction fallback (free/non-strict models)', () => {
+  it('extracts and validates CartographerDiff from markdown-fenced prose output and normalizes string quality', () => {
+    const messyOutput = [
+      'Here is my rubric evaluation:',
+      '```json',
+      '{',
+      '  "targetNodeId": "wrong_id_overridden",',
+      '  "reasoningQuality": "4",',
+      '  "demonstratedCausalReasoning": true,',
+      '  "usedMultipleChoiceOnly": false,',
+      '  "evidenceSummary": "Explained causal gradient flow clearly.",',
+      '  "misconceptionsDetected": [],',
+      '  "resolvedMisconceptions": ["vanishing gradients"],',
+      '  "proposedAdjacentNodes": [',
+      '    {',
+      '      "id": "residual_connections",',
+      '      "label": "Residual Connections",',
+      '      "summary": "Skip paths that preserve gradient magnitude.",',
+      '      "relationToTarget": "extends",',
+      '      "rationale": "Direct next step for deep gradient stability."',
+      '    }',
+      '  ]',
+      '}',
+      '```',
+      'Hope that helps!',
+    ].join('\n');
+
+    const diff = extractAndParseCartographerDiff(messyOutput, 'backpropagation');
+    expect(diff.targetNodeId).toBe('backpropagation');
+    expect(diff.reasoningQuality).toBe(4);
+    expect(diff.demonstratedCausalReasoning).toBe(true);
+    expect(diff.proposedAdjacentNodes).toHaveLength(1);
+    expect(diff.proposedAdjacentNodes[0]?.id).toBe('residual_connections');
+  });
+
+  it('rejects text without a valid CartographerDiff JSON object', () => {
+    expect(() =>
+      extractAndParseCartographerDiff('Sorry, I cannot evaluate this right now.', 'backpropagation'),
+    ).toThrow();
   });
 });

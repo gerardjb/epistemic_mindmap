@@ -7,7 +7,10 @@ import ForceGraph2D, {
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import type { EdgeRelation, KnowledgeGraph, KnowledgeNode } from '../schema';
 import {
-  computeLinkDistancePx,
+  RADIAL_FRONTIER_OUTER_PX,
+  RADIAL_SCAFFOLD_BOUNDARY_PX,
+  computeEffectiveLinkDistancePx,
+  computeRadialTargetRadiusPx,
   type ComputedNodeMetrics,
   type NodeVisualCategory,
 } from '../services/useAtlasState';
@@ -47,6 +50,9 @@ type CanvasPalette = {
   labelBg: string;
   labelText: string;
   labelMutedText: string;
+  scaffoldBoundaryRing: string;
+  frontierBoundaryRing: string;
+  centerOfMassDot: string;
 };
 
 const LIGHT_PALETTE: CanvasPalette = {
@@ -69,6 +75,9 @@ const LIGHT_PALETTE: CanvasPalette = {
   labelBg: 'rgba(255, 255, 255, 0.88)',
   labelText: '#0f172a',
   labelMutedText: '#475569',
+  scaffoldBoundaryRing: 'rgba(2, 132, 199, 0.18)',
+  frontierBoundaryRing: 'rgba(100, 116, 139, 0.14)',
+  centerOfMassDot: 'rgba(79, 70, 229, 0.28)',
 };
 
 const DARK_PALETTE: CanvasPalette = {
@@ -91,12 +100,16 @@ const DARK_PALETTE: CanvasPalette = {
   labelBg: 'rgba(15, 23, 42, 0.84)',
   labelText: '#f1f5f9',
   labelMutedText: '#cbd5e1',
+  scaffoldBoundaryRing: 'rgba(56, 189, 248, 0.18)',
+  frontierBoundaryRing: 'rgba(148, 163, 184, 0.14)',
+  centerOfMassDot: 'rgba(129, 140, 248, 0.35)',
 };
 
-// Pre-allocated dash arrays so nodeCanvasObject remains allocation-free inside animation frames.
+// Pre-allocated dash arrays so canvas callbacks remain allocation-free inside animation frames.
 const DASH_SCAFFOLD: number[] = [3, 2.5];
 const DASH_FRONTIER: number[] = [2, 3];
 const DASH_NONE: number[] = [];
+const DASH_BOUNDARY_RING: number[] = [6, 6];
 const LINK_DASH_ANALOGOUS: number[] = [4, 3];
 
 export type EpistemicDebugSnapshot = {
@@ -154,6 +167,9 @@ export function KnowledgeCloud({
   const lastGraphIdRef = useRef<string>(graph.id);
   const latestGraphRef = useRef<KnowledgeGraph>(graph);
   latestGraphRef.current = graph;
+  const nodeByIdRef = useRef<Map<string, KnowledgeNode>>(new Map());
+  const nodeMetricsRef = useRef<Map<string, ComputedNodeMetrics>>(nodeMetrics);
+  nodeMetricsRef.current = nodeMetrics;
 
   const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
 
@@ -162,6 +178,7 @@ export function KnowledgeCloud({
     for (const node of graph.nodes) {
       map.set(node.id, node);
     }
+    nodeByIdRef.current = map;
     return map;
   }, [graph.nodes]);
 
@@ -232,19 +249,70 @@ export function KnowledgeCloud({
     // Intentionally keyed by `topologyKey` so proficiency-only updates do not rebuild graphData.
   }, [topologyKey]);
 
-  // Configure link force distances & charge repulsion when graph topology changes.
+  // Configure link force distances, charge repulsion, and radial semantic-distance projection
+  // around the visited center of mass (0, 0) when graph topology changes.
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
 
     const linkForce = fg.d3Force('link');
     if (linkForce && typeof linkForce.distance === 'function') {
-      linkForce.distance((link: ForceCloudLink) => computeLinkDistancePx(link.weight ?? 0.5));
+      linkForce.distance((link: ForceCloudLink) => {
+        const rawSrc = link.source as unknown;
+        const rawTgt = link.target as unknown;
+        const srcId =
+          typeof rawSrc === 'string'
+            ? rawSrc
+            : typeof rawSrc === 'object' && rawSrc !== null && 'id' in rawSrc
+              ? String((rawSrc as { id: unknown }).id)
+              : undefined;
+        const tgtId =
+          typeof rawTgt === 'string'
+            ? rawTgt
+            : typeof rawTgt === 'object' && rawTgt !== null && 'id' in rawTgt
+              ? String((rawTgt as { id: unknown }).id)
+              : undefined;
+        const srcNode = srcId ? nodeByIdRef.current.get(srcId) : undefined;
+        const tgtNode = tgtId ? nodeByIdRef.current.get(tgtId) : undefined;
+        return computeEffectiveLinkDistancePx(link.weight ?? 0.5, srcNode, tgtNode);
+      });
     }
     const chargeForce = fg.d3Force('charge');
     if (chargeForce && typeof chargeForce.strength === 'function') {
-      chargeForce.strength(-280);
+      chargeForce.strength(-240);
     }
+
+    // Custom radial force projecting mastered nodes toward the core (0,0) and unvisited
+    // nodes outward to their semantic-distance shell without per-frame heap allocations.
+    let simNodes: ForceCloudNode[] = [];
+    const semanticRadialForce = (alpha: number) => {
+      const strength = 0.16 * alpha;
+      for (let i = 0; i < simNodes.length; i += 1) {
+        const simNode = simNodes[i]!;
+        const liveNode = nodeByIdRef.current.get(simNode.id) ?? simNode;
+        const liveMetrics = nodeMetricsRef.current.get(simNode.id) ?? simNode.metrics;
+        const targetR = computeRadialTargetRadiusPx(liveNode, liveMetrics);
+
+        const nx = simNode.x ?? 0;
+        const ny = simNode.y ?? 0;
+        const currentR = Math.hypot(nx, ny);
+        if (currentR < 0.001) {
+          const angle = ((i * 137.508) % 360) * (Math.PI / 180);
+          simNode.vx = (simNode.vx ?? 0) + Math.cos(angle) * targetR * strength;
+          simNode.vy = (simNode.vy ?? 0) + Math.sin(angle) * targetR * strength;
+        } else {
+          const delta = (targetR - currentR) * strength;
+          simNode.vx = (simNode.vx ?? 0) + (nx / currentR) * delta;
+          simNode.vy = (simNode.vy ?? 0) + (ny / currentR) * delta;
+        }
+      }
+    };
+    (semanticRadialForce as unknown as { initialize: (nodes: ForceCloudNode[]) => void }).initialize =
+      (nodes: ForceCloudNode[]) => {
+        simNodes = nodes;
+      };
+
+    fg.d3Force('semanticRadial', semanticRadialForce as never);
     fg.d3ReheatSimulation();
   }, [graphData]);
 
@@ -417,6 +485,44 @@ export function KnowledgeCloud({
     [nodeById, nodeMetrics, palette, selectedNodeId],
   );
 
+  const drawSemanticBackdrop = useCallback(
+    (ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const invScale = 1 / Math.max(globalScale, 0.5);
+
+      // Subtle visited center-of-mass anchor dot at (0, 0)
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.2 * invScale, 0, Math.PI * 2, false);
+      ctx.fillStyle = palette.centerOfMassDot;
+      ctx.fill();
+
+      // Inner Scaffold Boundary ring (semantic distance < 0.35)
+      ctx.beginPath();
+      ctx.arc(0, 0, RADIAL_SCAFFOLD_BOUNDARY_PX, 0, Math.PI * 2, false);
+      ctx.setLineDash(DASH_BOUNDARY_RING);
+      ctx.lineWidth = 1.1 * invScale;
+      ctx.strokeStyle = palette.scaffoldBoundaryRing;
+      ctx.stroke();
+
+      // Outer Frontier ring
+      ctx.beginPath();
+      ctx.arc(0, 0, RADIAL_FRONTIER_OUTER_PX, 0, Math.PI * 2, false);
+      ctx.strokeStyle = palette.frontierBoundaryRing;
+      ctx.stroke();
+      ctx.setLineDash(DASH_NONE);
+
+      // Faint ring labels at 12 o'clock
+      const labelFontSize = Math.max(8, Math.min(11, 10 / Math.sqrt(Math.max(globalScale, 0.5))));
+      ctx.font = `500 ${labelFontSize}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = palette.scaffoldBoundaryRing;
+      ctx.fillText('SCAFFOLD BOUNDARY', 0, -RADIAL_SCAFFOLD_BOUNDARY_PX - 4);
+      ctx.fillStyle = palette.frontierBoundaryRing;
+      ctx.fillText('FRONTIER TERRITORY', 0, -RADIAL_FRONTIER_OUTER_PX - 4);
+    },
+    [palette],
+  );
+
   const paintPointerArea = useCallback(
     (node: ForceCloudNode, paintColor: string, ctx: CanvasRenderingContext2D) => {
       const x = node.x ?? 0;
@@ -457,6 +563,7 @@ export function KnowledgeCloud({
         backgroundColor={palette.background}
         cooldownTicks={120}
         warmupTicks={35}
+        onRenderFramePre={drawSemanticBackdrop}
         nodeCanvasObject={drawNode}
         nodePointerAreaPaint={paintPointerArea}
         linkColor={(link: ForceCloudLink) =>

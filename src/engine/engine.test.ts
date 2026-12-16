@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
+  GraphSchema,
   StarterCatalogSchema,
   type CartographerDiff,
   type KnowledgeGraph,
@@ -8,15 +9,19 @@ import {
 } from '../schema';
 import {
   NON_CAUSAL_SCORE_CAP,
+  RADIAL_FRONTIER_OUTER_PX,
+  RADIAL_SCAFFOLD_BOUNDARY_PX,
   RETENTION_REVIEW_THRESHOLD,
   SCAFFOLD_DISTANCE_THRESHOLD,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
   applyCartographerDiff,
   applyCartographerDiffToGraph,
+  computeEffectiveLinkDistancePx,
   computeGraphMetrics,
   computeLinkDistancePx,
   computeNodeSemanticDistance,
+  computeRadialTargetRadiusPx,
   computeRetentionProbability,
   computeVisitedCenterOfMass,
   cosineSimilarity,
@@ -24,6 +29,7 @@ import {
   isMastered,
   mergeNodeEmbeddingsIntoGraph,
   needsReview,
+  removeNodeFromGraph,
   selectAnchorNodes,
   semanticDistanceFromVectors,
 } from './index';
@@ -414,5 +420,77 @@ describe('topology engine: cosine projection and mode routing', () => {
     });
     expect(merged.nodes[0]?.embedding).toEqual([0.6, 0.8, 0]);
     expect(merged.nodes[0]?.proficiency.score).toBe(0.9);
+  });
+
+  it('projects visited nodes to the core, scaffold nodes inside the boundary, and frontier nodes outside', () => {
+    const visitedMasteredR = computeRadialTargetRadiusPx(
+      {
+        status: 'VISITED',
+        proficiency: {
+          score: 0.95,
+          stabilityDays: 20,
+          lastReviewed: '2026-12-10T00:00:00Z',
+          evidenceCount: 4,
+          hasCausalExplanation: true,
+        },
+      },
+      { semanticDistance: 0.05, recommendedMode: 'REVIEW' },
+    );
+
+    const scaffoldR = computeRadialTargetRadiusPx(
+      {
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+      },
+      { semanticDistance: 0.18, recommendedMode: 'SCAFFOLD' },
+    );
+
+    const frontierR = computeRadialTargetRadiusPx(
+      {
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+      },
+      { semanticDistance: 0.85, recommendedMode: 'FRONTIER' },
+    );
+
+    expect(visitedMasteredR).toBeLessThan(80);
+    expect(scaffoldR).toBeGreaterThan(visitedMasteredR);
+    expect(scaffoldR).toBeLessThanOrEqual(RADIAL_SCAFFOLD_BOUNDARY_PX);
+    expect(frontierR).toBeGreaterThan(RADIAL_SCAFFOLD_BOUNDARY_PX);
+    expect(frontierR).toBeLessThanOrEqual(RADIAL_FRONTIER_OUTER_PX);
+
+    // Effective link distance shrinks when two endpoints share high cosine similarity
+    const tightDist = computeEffectiveLinkDistancePx(0.5, { embedding: [1, 0, 0] }, { embedding: [0.99, 0.1, 0] });
+    const looseDist = computeEffectiveLinkDistancePx(0.5, { embedding: [1, 0, 0] }, { embedding: [0, 0, 1] });
+    expect(tightDist).toBeLessThan(looseDist);
+  });
+
+  it('removes a node and all incident edges cleanly while preserving GraphSchema integrity', () => {
+    const catalog = StarterCatalogSchema.parse(rawStarterSeeds);
+    const mlGraph = structuredClone(catalog.cartridges[0]!);
+    const nodeToRemove = 'self_attention_transformers';
+
+    expect(mlGraph.edges.some((e) => e.source === nodeToRemove || e.target === nodeToRemove)).toBe(
+      true,
+    );
+
+    const pruned = removeNodeFromGraph(mlGraph, nodeToRemove);
+    expect(pruned.nodes.some((n) => n.id === nodeToRemove)).toBe(false);
+    expect(pruned.edges.some((e) => e.source === nodeToRemove || e.target === nodeToRemove)).toBe(
+      false,
+    );
+    expect(() => GraphSchema.parse(pruned)).not.toThrow();
   });
 });

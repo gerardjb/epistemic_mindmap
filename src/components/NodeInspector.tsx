@@ -1,4 +1,14 @@
-import { AlertTriangle, Compass, History, Layers, RefreshCw, Sparkles, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Compass,
+  History,
+  Layers,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { KnowledgeNode, SessionContext, SessionMode, SessionRecord } from '../schema';
 import type { ComputedNodeMetrics } from '../services/useAtlasState';
 
@@ -36,6 +46,7 @@ export type NodeInspectorProps = {
   sessionContext: SessionContext;
   sessionHistory?: SessionRecord[];
   onStartSession: () => void;
+  onRemoveNode?: () => void;
   onClose: () => void;
 };
 
@@ -45,8 +56,15 @@ export function NodeInspector({
   sessionContext,
   sessionHistory = [],
   onStartSession,
+  onRemoveNode,
   onClose,
 }: NodeInspectorProps) {
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+
+  useEffect(() => {
+    setConfirmingRemove(false);
+  }, [node.id]);
+
   const modeInfo = MODE_META[metrics.recommendedMode];
   const scorePct = Math.round(node.proficiency.score * 100);
   const retentionPct = Math.round(metrics.retentionProbability * 100);
@@ -240,7 +258,7 @@ export function NodeInspector({
         )}
       </div>
 
-      <div className="border-t border-slate-200 p-4 dark:border-slate-800">
+      <div className="space-y-2 border-t border-slate-200 p-4 dark:border-slate-800">
         <button
           type="button"
           onClick={onStartSession}
@@ -249,6 +267,43 @@ export function NodeInspector({
           <Sparkles className="h-4 w-4" />
           <span>Launch {metrics.recommendedMode} Session</span>
         </button>
+
+        {onRemoveNode && (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            {confirmingRemove ? (
+              <>
+                <span className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                  Remove node &amp; edges?
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingRemove(false)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRemoveNode}
+                    className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-700"
+                  >
+                    Confirm Remove
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmingRemove(true)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 transition hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>Remove node from atlas</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );
