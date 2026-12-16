@@ -112,7 +112,7 @@ export function NodeInspector({
   return (
     <aside
       aria-label="Selected knowledge node inspector"
-      className="relative z-20 flex h-full w-full flex-col border-l border-slate-200 bg-white/95 backdrop-blur-md sm:w-96 dark:border-slate-800 dark:bg-slate-900/95"
+      className="absolute inset-0 z-20 flex h-full w-full flex-col border-l border-slate-200 bg-white/95 backdrop-blur-md sm:relative sm:inset-auto sm:w-96 dark:border-slate-800 dark:bg-slate-900/95"
     >
       <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
         <div className="min-w-0">

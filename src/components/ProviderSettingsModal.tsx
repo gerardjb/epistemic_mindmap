@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  Copy,
   Cpu,
   Eye,
   EyeOff,
@@ -30,6 +31,7 @@ export type ProviderSettingsModalProps = {
   onRemoveApiKey: (provider: LiveProviderId) => void;
   onRefreshModels: (provider: ProviderId, overrideApiKey?: string | null) => Promise<unknown>;
   onToggleSocraticStrict: (strict: boolean) => void;
+  onGetDiagnosticInfo?: () => string;
   onClose: () => void;
 };
 
@@ -48,8 +50,10 @@ export function ProviderSettingsModal({
   onRemoveApiKey,
   onRefreshModels,
   onToggleSocraticStrict,
+  onGetDiagnosticInfo,
   onClose,
 }: ProviderSettingsModalProps) {
+  const [copiedDiag, setCopiedDiag] = useState(false);
   const activeProvider = settings.activeProvider;
   const activeEntry =
     PROVIDER_LIST.find((entry) => entry.id === activeProvider) ?? PROVIDER_LIST[0]!;
@@ -421,7 +425,35 @@ export function ProviderSettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end border-t border-slate-200 bg-slate-50/70 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-950/50">
+        <div className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-950/50">
+          {onGetDiagnosticInfo ? (
+            <button
+              type="button"
+              onClick={() => {
+                const payload = onGetDiagnosticInfo();
+                void navigator.clipboard?.writeText(payload).then(() => {
+                  setCopiedDiag(true);
+                  window.setTimeout(() => setCopiedDiag(false), 2000);
+                });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              title="Copies non-secret app version, provider, and browser metadata (never API keys or chat text)"
+            >
+              {copiedDiag ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  <span>Diagnostics Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>Copy Diagnostic Info</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}

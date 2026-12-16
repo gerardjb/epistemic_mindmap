@@ -16,7 +16,9 @@ import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
+import { WelcomeBanner } from './components/WelcomeBanner';
 import { MAX_CARTRIDGE_JSON_BYTES } from './schema';
+import { buildDiagnosticSnapshot } from './services/diagnostics';
 import { applyTheme, getInitialTheme, nextTheme, type Theme } from './services/theme';
 import { useAtlasState } from './services/useAtlasState';
 import { useProviderSettings } from './services/useProviderSettings';
@@ -47,6 +49,7 @@ export function App() {
     isExploringTopic,
     isSpawningBridge,
     embedderStatus,
+    storageBackend,
     statusNotice,
     clearStatusNotice,
     setSocraticStrict,
@@ -258,6 +261,12 @@ export function App() {
             selectedNodeId={selectedNodeId}
             onSelectNode={selectNode}
           />
+          {!selectedNode && !isChallengeOpen && !isPrimerOpen && (
+            <WelcomeBanner
+              isMockMode={activeProvider === 'mock'}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+            />
+          )}
         </div>
 
         {selectedNode &&
@@ -335,6 +344,16 @@ export function App() {
         onRemoveApiKey={removeApiKey}
         onRefreshModels={refreshAvailableModels}
         onToggleSocraticStrict={(strict) => void setSocraticStrict(strict)}
+        onGetDiagnosticInfo={() =>
+          buildDiagnosticSnapshot({
+            activeProvider,
+            activeModelId,
+            storageBackend,
+            embedderState: embedderStatus.state,
+            nodeCount: activeGraph.nodes.length,
+            edgeCount: activeGraph.edges.length,
+          })
+        }
         onClose={() => setIsSettingsOpen(false)}
       />
 

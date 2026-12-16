@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Copy, RotateCcw } from 'lucide-react';
 
 export type ErrorBoundaryProps = {
   children: ReactNode;
@@ -8,18 +8,21 @@ export type ErrorBoundaryProps = {
 type ErrorBoundaryState = {
   hasError: boolean;
   message: string;
+  copied: boolean;
 };
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = {
     hasError: false,
     message: '',
+    copied: false,
   };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
       message: error?.message || 'An unexpected rendering error occurred.',
+      copied: false,
     };
   }
 
@@ -28,7 +31,24 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   private handleReset = () => {
-    this.setState({ hasError: false, message: '' });
+    this.setState({ hasError: false, message: '', copied: false });
+  };
+
+  private handleCopyDetails = () => {
+    const payload = JSON.stringify(
+      {
+        app: 'Epistemic Atlas',
+        error: this.state.message,
+        origin: typeof window !== 'undefined' ? window.location.origin : 'unknown',
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+        timestamp: new Date().toISOString(),
+      },
+      null,
+      2,
+    );
+    void navigator.clipboard?.writeText(payload).then(() => {
+      this.setState({ copied: true });
+    });
   };
 
   private handleReload = () => {
@@ -59,22 +79,32 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             {this.state.message}
           </pre>
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              onClick={this.handleReset}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              onClick={this.handleCopyDetails}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >
-              Try Recovering
+              <Copy className="h-3.5 w-3.5" />
+              {this.state.copied ? 'Copied' : 'Copy Error Info'}
             </button>
-            <button
-              type="button"
-              onClick={this.handleReload}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reload App
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={this.handleReset}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Try Recovering
+              </button>
+              <button
+                type="button"
+                onClick={this.handleReload}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reload App
+              </button>
+            </div>
           </div>
         </div>
       </div>

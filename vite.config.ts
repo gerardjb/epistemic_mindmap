@@ -1,10 +1,62 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+const PRODUCTION_CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "form-action 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
+  "img-src 'self' data: blob:",
+  [
+    "connect-src 'self' blob: data:",
+    'https://openrouter.ai',
+    'https://api.openai.com',
+    'https://api.anthropic.com',
+    'https://generativelanguage.googleapis.com',
+    'https://huggingface.co',
+    'https://*.hf.co',
+    'https://cdn-lfs.hf.co',
+    'https://cdn-lfs-us-1.hf.co',
+    'https://cdn-lfs-eu-1.hf.co',
+  ].join(' '),
+].join('; ');
+
+function normalizeBasePath(raw: string | undefined): string {
+  if (!raw || raw.trim() === '') return '/';
+  const trimmed = raw.trim();
+  if (trimmed === './') return './';
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  base: normalizeBasePath(process.env.VITE_BASE_PATH),
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'epistemic-atlas-production-csp',
+      apply: 'build',
+      transformIndexHtml() {
+        return [
+          {
+            tag: 'meta',
+            attrs: {
+              'http-equiv': 'Content-Security-Policy',
+              content: PRODUCTION_CSP,
+            },
+            injectTo: 'head-prepend',
+          },
+        ];
+      },
+    },
+  ],
   worker: {
     format: 'es',
   },

@@ -157,6 +157,16 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   useEffect(() => {
     let cancelled = false;
 
+    // Politely request persistent browser storage so mobile/Safari browsers are less likely
+    // to evict IndexedDB knowledge graphs under disk pressure.
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+        void navigator.storage.persist().catch(() => {});
+      }
+    } catch {
+      // Ignore environments without StorageManager
+    }
+
     async function hydrate() {
       try {
         const seeded = await store.ensureSeededProfiles(VALIDATED_CATALOG.cartridges);
@@ -237,13 +247,21 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       return;
     }
 
-    if (!autoEmbedMissing || !embedder.isSupported) {
+    const isDataSaver =
+      typeof navigator !== 'undefined' &&
+      Boolean(
+        (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData,
+      );
+
+    if (!autoEmbedMissing || !embedder.isSupported || isDataSaver) {
       setEmbedderStatus({
         state: 'unavailable',
         progress: totalCount > 0 ? Math.round((embeddedCount / totalCount) * 100) : 0,
         embeddedCount,
         totalCount,
-        detail: 'Using deterministic topological distance fallback',
+        detail: isDataSaver
+          ? 'Data-saver mode: using fast topological distance'
+          : 'Using deterministic topological distance fallback',
       });
       return;
     }

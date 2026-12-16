@@ -7,6 +7,21 @@ import { DEFAULT_PROVIDER_MODELS, type ProviderId } from '../schema';
 
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
+export function resolveOpenRouterReferer(): string {
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      window.location &&
+      /^https?:\/\//i.test(window.location.origin)
+    ) {
+      return window.location.origin;
+    }
+  } catch {
+    // Ignore restricted window environments
+  }
+  return 'https://epistemic-atlas.local';
+}
+
 /**
  * Required by Anthropic's API when calling directly from a browser SPA with BYOK.
  */
@@ -141,7 +156,7 @@ export function createLanguageModel({
         baseURL: OPENROUTER_BASE_URL,
         apiKey: trimmedKey,
         headers: {
-          'HTTP-Referer': 'https://epistemic-atlas.local',
+          'HTTP-Referer': resolveOpenRouterReferer(),
           'X-Title': 'Epistemic Atlas',
         },
       });

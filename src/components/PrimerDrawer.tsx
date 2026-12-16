@@ -179,7 +179,7 @@ export function PrimerDrawer({
   return (
     <aside
       aria-label="Concept learning primer drawer"
-      className={`relative z-20 flex h-full w-full flex-col border-l border-slate-200 bg-white/96 shadow-xl backdrop-blur-md transition-[width] duration-200 dark:border-slate-800 dark:bg-slate-900/96 ${
+      className={`absolute inset-0 z-20 flex h-full w-full flex-col border-l border-slate-200 bg-white/96 shadow-xl backdrop-blur-md transition-[width] duration-200 sm:relative sm:inset-auto dark:border-slate-800 dark:bg-slate-900/96 ${
         isExpanded ? 'sm:w-[640px] lg:w-[760px]' : 'sm:w-[480px] lg:w-[540px]'
       }`}
     >

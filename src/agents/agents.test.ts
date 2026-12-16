@@ -23,6 +23,7 @@ import {
   extractAndParseCartographerDiff,
   fetchAvailableModels,
   generateBridgeNodes,
+  resolveOpenRouterReferer,
   streamNodePrimer,
   streamPrimerFollowUp,
   streamTutorTurn,
@@ -385,6 +386,10 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     const compacted = windowChatHistory(longHistory, 16);
     expect(compacted[2]?.content).toContain('[prior interactive figure]');
     expect(compacted[2]?.content).not.toContain('"type":"plot"');
+  });
+
+  it('resolves OpenRouter HTTP-Referer dynamically from the active browser origin', () => {
+    expect(resolveOpenRouterReferer()).toBe('http://localhost');
   });
 });
 
