@@ -12,6 +12,7 @@ import { ChallengeDrawer } from './components/ChallengeDrawer';
 import { ExploreTopicBar } from './components/ExploreTopicBar';
 import { KnowledgeCloud } from './components/KnowledgeCloud';
 import { NodeInspector } from './components/NodeInspector';
+import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
@@ -41,6 +42,7 @@ export function App() {
     selectedNodeSessions,
     socraticStrict,
     isChallengeOpen,
+    isPrimerOpen,
     isExploringTopic,
     isSpawningBridge,
     embedderStatus,
@@ -57,6 +59,8 @@ export function App() {
     selectNode,
     openChallengeForNode,
     closeChallenge,
+    openPrimerForNode,
+    closePrimer,
     applySessionEvaluation,
     addProposedCandidatesToGraph,
     removeNode,
@@ -247,29 +251,48 @@ export function App() {
           />
         </div>
 
-        {selectedNode && selectedMetrics && selectedSessionContext && !isChallengeOpen && (
-          <NodeInspector
-            node={selectedNode}
-            metrics={selectedMetrics}
+        {selectedNode &&
+          selectedMetrics &&
+          selectedSessionContext &&
+          !isChallengeOpen &&
+          !isPrimerOpen && (
+            <NodeInspector
+              node={selectedNode}
+              metrics={selectedMetrics}
+              sessionContext={selectedSessionContext}
+              sessionHistory={selectedNodeSessions}
+              visitedNodes={visitedNodes}
+              isSpawningBridge={isSpawningBridge}
+              onSpawnBridge={async ({ anchorNodeId, stepCount }) => {
+                const result = await spawnBridgeToNode({
+                  targetNodeId: selectedNode.id,
+                  anchorNodeId,
+                  stepCount,
+                  providerId: activeProvider,
+                  modelId: activeModelId,
+                  apiKey: getApiKey(activeProvider),
+                });
+                return result ? result.stepNodes : null;
+              }}
+              onSelectNode={selectNode}
+              onOpenPrimer={() => openPrimerForNode(selectedNode.id)}
+              onStartSession={() => openChallengeForNode(selectedNode.id)}
+              onRemoveNode={() => void removeNode(selectedNode.id)}
+              onClose={() => selectNode(null)}
+            />
+          )}
+
+        {selectedNode && selectedSessionContext && isPrimerOpen && (
+          <PrimerDrawer
+            profileId={activeProfile.profileId}
+            graphId={activeGraph.id}
             sessionContext={selectedSessionContext}
-            sessionHistory={selectedNodeSessions}
-            visitedNodes={visitedNodes}
-            isSpawningBridge={isSpawningBridge}
-            onSpawnBridge={async ({ anchorNodeId, stepCount }) => {
-              const result = await spawnBridgeToNode({
-                targetNodeId: selectedNode.id,
-                anchorNodeId,
-                stepCount,
-                providerId: activeProvider,
-                modelId: activeModelId,
-                apiKey: getApiKey(activeProvider),
-              });
-              return result ? result.stepNodes : null;
-            }}
-            onSelectNode={selectNode}
-            onStartSession={() => openChallengeForNode(selectedNode.id)}
-            onRemoveNode={() => void removeNode(selectedNode.id)}
-            onClose={() => selectNode(null)}
+            providerId={activeProvider}
+            modelId={activeModelId}
+            apiKey={getApiKey(activeProvider)}
+            onStartChallenge={() => openChallengeForNode(selectedNode.id)}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onClose={closePrimer}
           />
         )}
 

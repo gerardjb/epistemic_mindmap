@@ -135,6 +135,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const [activeGraphId, setActiveGraphId] = useState<string>(VALIDATED_CATALOG.cartridges[0]!.id);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [isChallengeOpen, setIsChallengeOpen] = useState<boolean>(false);
+  const [isPrimerOpen, setIsPrimerOpen] = useState<boolean>(false);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [isExploringTopic, setIsExploringTopic] = useState<boolean>(false);
   const [isSpawningBridge, setIsSpawningBridge] = useState<boolean>(false);
@@ -186,6 +187,10 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       cancelled = true;
     };
   }, [store]);
+
+  useEffect(() => {
+    setIsPrimerOpen(false);
+  }, [activeGraphId, activeProfileId]);
 
   const activeProfile = useMemo<ProfileMetadata>(() => {
     const resolved = profiles.find((p) => p.profileId === activeProfileId) ?? profiles[0]!;
@@ -749,6 +754,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
       setSelectedNodeId((prev) => (prev === nodeId ? null : prev));
       setIsChallengeOpen(false);
+      setIsPrimerOpen(false);
       setStatusNotice({
         type: 'success',
         message: `Removed "${target.label}" from "${updatedGraph.title}".`,
@@ -899,6 +905,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         await store.saveGraphForProfile(activeProfile.profileId, result.graph);
 
         setSelectedNodeId(result.nodeId);
+        setIsPrimerOpen(false);
         setIsChallengeOpen(Boolean(options?.openChallenge));
 
         const distanceLabel = result.semanticDistance.toFixed(2);
@@ -962,11 +969,22 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
   const openChallengeForNode = useCallback((nodeId: string) => {
     setSelectedNodeId(nodeId);
+    setIsPrimerOpen(false);
     setIsChallengeOpen(true);
   }, []);
 
   const closeChallenge = useCallback(() => {
     setIsChallengeOpen(false);
+  }, []);
+
+  const openPrimerForNode = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    setIsChallengeOpen(false);
+    setIsPrimerOpen(true);
+  }, []);
+
+  const closePrimer = useCallback(() => {
+    setIsPrimerOpen(false);
   }, []);
 
   const clearStatusNotice = useCallback(() => {
@@ -989,6 +1007,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     selectedNodeSessions,
     socraticStrict: activeProfile.socraticStrict,
     isChallengeOpen,
+    isPrimerOpen,
     isHydrated,
     isExploringTopic,
     isSpawningBridge,
@@ -1008,10 +1027,13 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       setSelectedNodeId(id);
       if (id === null) {
         setIsChallengeOpen(false);
+        setIsPrimerOpen(false);
       }
     },
     openChallengeForNode,
     closeChallenge,
+    openPrimerForNode,
+    closePrimer,
     applySessionEvaluation,
     addProposedCandidatesToGraph,
     removeNode,

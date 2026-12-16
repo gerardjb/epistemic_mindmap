@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Compass,
   GitBranch,
   History,
@@ -55,6 +56,7 @@ export type NodeInspectorProps = {
     stepCount: number;
   }) => Promise<KnowledgeNode[] | null>;
   onSelectNode?: (nodeId: string) => void;
+  onOpenPrimer?: () => void;
   onStartSession: () => void;
   onRemoveNode?: () => void;
   onClose: () => void;
@@ -69,6 +71,7 @@ export function NodeInspector({
   isSpawningBridge = false,
   onSpawnBridge,
   onSelectNode,
+  onOpenPrimer,
   onStartSession,
   onRemoveNode,
   onClose,
@@ -395,6 +398,17 @@ export function NodeInspector({
       </div>
 
       <div className="space-y-2 border-t border-slate-200 p-4 dark:border-slate-800">
+        {onOpenPrimer && (
+          <button
+            type="button"
+            onClick={onOpenPrimer}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-semibold text-teal-800 shadow-xs transition hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-500/15 dark:text-teal-200 dark:hover:bg-teal-500/25"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Learn Concept (Expository Primer)</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onStartSession}

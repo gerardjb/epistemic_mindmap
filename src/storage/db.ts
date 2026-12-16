@@ -1,9 +1,11 @@
 import Dexie, { type EntityTable, type Table } from 'dexie';
 import {
   GraphSchema,
+  NodePrimerSchema,
   ProfileMetadataSchema,
   SessionRecordSchema,
   type KnowledgeGraph,
+  type NodePrimer,
   type ProfileMetadata,
   type SessionRecord,
 } from '../schema';
@@ -15,10 +17,19 @@ export type StoredGraphRecord = {
   updatedAt: string;
 };
 
+export type StoredPrimerRecord = {
+  profileId: string;
+  graphId: string;
+  nodeId: string;
+  primer: NodePrimer;
+  updatedAt: string;
+};
+
 export class EpistemicAtlasDB extends Dexie {
   profiles!: EntityTable<ProfileMetadata, 'profileId'>;
   graphs!: Table<StoredGraphRecord, [string, string]>;
   sessions!: EntityTable<SessionRecord, 'id'>;
+  primers!: Table<StoredPrimerRecord, [string, string, string]>;
 
   constructor(databaseName = 'epistemic-atlas-db') {
     super(databaseName);
@@ -31,6 +42,12 @@ export class EpistemicAtlasDB extends Dexie {
       profiles: 'profileId, name, createdAt, updatedAt',
       graphs: '[profileId+id], profileId, updatedAt',
       sessions: 'id, profileId, [profileId+graphId], targetNodeId, completedAt',
+    });
+    this.version(3).stores({
+      profiles: 'profileId, name, createdAt, updatedAt',
+      graphs: '[profileId+id], profileId, updatedAt',
+      sessions: 'id, profileId, [profileId+graphId], targetNodeId, completedAt',
+      primers: '[profileId+graphId+nodeId], profileId, [profileId+graphId], updatedAt',
     });
   }
 }
@@ -51,6 +68,13 @@ export type AtlasPersistenceStore = {
     graphId: string,
     targetNodeId: string,
   ): Promise<SessionRecord[]>;
+  getPrimerForNode(
+    profileId: string,
+    graphId: string,
+    nodeId: string,
+  ): Promise<NodePrimer | undefined>;
+  savePrimerForNode(profileId: string, graphId: string, primer: NodePrimer): Promise<NodePrimer>;
+  deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void>;
   ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]): Promise<{
     profiles: ProfileMetadata[];
     activeProfile: ProfileMetadata;
@@ -178,11 +202,16 @@ class DexieAtlasStore implements AtlasPersistenceStore {
   }
 
   async deleteProfile(profileId: string): Promise<void> {
-    await this.db.transaction('rw', [this.db.profiles, this.db.graphs, this.db.sessions], async () => {
-      await this.db.profiles.delete(profileId);
-      await this.db.graphs.where('profileId').equals(profileId).delete();
-      await this.db.sessions.where('profileId').equals(profileId).delete();
-    });
+    await this.db.transaction(
+      'rw',
+      [this.db.profiles, this.db.graphs, this.db.sessions, this.db.primers],
+      async () => {
+        await this.db.profiles.delete(profileId);
+        await this.db.graphs.where('profileId').equals(profileId).delete();
+        await this.db.sessions.where('profileId').equals(profileId).delete();
+        await this.db.primers.where('profileId').equals(profileId).delete();
+      },
+    );
   }
 
   async listGraphsForProfile(profileId: string): Promise<KnowledgeGraph[]> {
@@ -229,16 +258,52 @@ class DexieAtlasStore implements AtlasPersistenceStore {
     return rows.map((row) => SessionRecordSchema.parse(row));
   }
 
+  async getPrimerForNode(
+    profileId: string,
+    graphId: string,
+    nodeId: string,
+  ): Promise<NodePrimer | undefined> {
+    const row = await this.db.primers.get([profileId, graphId, nodeId]);
+    if (!row) return undefined;
+    const parsed = NodePrimerSchema.safeParse(row.primer);
+    return parsed.success ? parsed.data : undefined;
+  }
+
+  async savePrimerForNode(
+    profileId: string,
+    graphId: string,
+    primer: NodePrimer,
+  ): Promise<NodePrimer> {
+    const parsed = NodePrimerSchema.parse(primer);
+    await this.db.primers.put({
+      profileId,
+      graphId,
+      nodeId: parsed.nodeId,
+      primer: parsed,
+      updatedAt: new Date().toISOString(),
+    });
+    return parsed;
+  }
+
+  async deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void> {
+    await this.db.primers.delete([profileId, graphId, nodeId]);
+  }
+
   ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]) {
     return seedProfilesIfEmpty(this, starterCartridges);
   }
 
   async clearAll(): Promise<void> {
-    await this.db.transaction('rw', [this.db.profiles, this.db.graphs, this.db.sessions], async () => {
-      await this.db.profiles.clear();
-      await this.db.graphs.clear();
-      await this.db.sessions.clear();
-    });
+    await this.db.transaction(
+      'rw',
+      [this.db.profiles, this.db.graphs, this.db.sessions, this.db.primers],
+      async () => {
+        await this.db.profiles.clear();
+        await this.db.graphs.clear();
+        await this.db.sessions.clear();
+        await this.db.primers.clear();
+      },
+    );
   }
 }
 
@@ -247,9 +312,14 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
   private readonly profiles = new Map<string, ProfileMetadata>();
   private readonly graphs = new Map<string, StoredGraphRecord>();
   private readonly sessions = new Map<string, SessionRecord>();
+  private readonly primers = new Map<string, StoredPrimerRecord>();
 
   private graphKey(profileId: string, graphId: string): string {
     return `${profileId}::${graphId}`;
+  }
+
+  private primerKey(profileId: string, graphId: string, nodeId: string): string {
+    return `${profileId}::${graphId}::${nodeId}`;
   }
 
   async listProfiles(): Promise<ProfileMetadata[]> {
@@ -279,6 +349,11 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
     for (const [id, session] of this.sessions.entries()) {
       if (session.profileId === profileId) {
         this.sessions.delete(id);
+      }
+    }
+    for (const [key, record] of this.primers.entries()) {
+      if (record.profileId === profileId) {
+        this.primers.delete(key);
       }
     }
   }
@@ -332,6 +407,35 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
       .map((s) => SessionRecordSchema.parse(structuredClone(s)));
   }
 
+  async getPrimerForNode(
+    profileId: string,
+    graphId: string,
+    nodeId: string,
+  ): Promise<NodePrimer | undefined> {
+    const found = this.primers.get(this.primerKey(profileId, graphId, nodeId));
+    return found ? NodePrimerSchema.parse(structuredClone(found.primer)) : undefined;
+  }
+
+  async savePrimerForNode(
+    profileId: string,
+    graphId: string,
+    primer: NodePrimer,
+  ): Promise<NodePrimer> {
+    const parsed = NodePrimerSchema.parse(structuredClone(primer));
+    this.primers.set(this.primerKey(profileId, graphId, parsed.nodeId), {
+      profileId,
+      graphId,
+      nodeId: parsed.nodeId,
+      primer: parsed,
+      updatedAt: new Date().toISOString(),
+    });
+    return parsed;
+  }
+
+  async deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void> {
+    this.primers.delete(this.primerKey(profileId, graphId, nodeId));
+  }
+
   ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]) {
     return seedProfilesIfEmpty(this, starterCartridges);
   }
@@ -340,6 +444,7 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
     this.profiles.clear();
     this.graphs.clear();
     this.sessions.clear();
+    this.primers.clear();
   }
 }
 

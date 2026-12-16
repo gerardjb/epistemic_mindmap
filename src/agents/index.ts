@@ -8,3 +8,4 @@ export * from './mockAgent';
 export * from './tutor';
 export * from './cartographer';
 export * from './bridgeAgent';
+export * from './primerAgent';

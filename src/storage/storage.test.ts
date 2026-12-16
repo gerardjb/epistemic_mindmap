@@ -143,6 +143,24 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
       completedAt: '2026-12-10T15:01:00Z',
     });
 
+    await store.savePrimerForNode(p1!.profileId, p1!.activeGraphId, {
+      nodeId: 'bayesian_inference',
+      audienceLevel: 'adult_expert',
+      title: 'Bayesian Inference Primer',
+      bridgeFromAnchors: 'Bridges from probability distributions.',
+      sections: [{ heading: 'Prior & Likelihood', bodyMarkdown: 'Posterior combines both.' }],
+      workedExample: { title: 'Coin Flip', contentMarkdown: 'Beta prior updates to Beta posterior.' },
+      commonPitfall: 'Confusing likelihood with posterior.',
+      visuals: [],
+      selfCheckPrompt: 'Why does a strong prior dampen one noisy observation?',
+      generatedByProvider: 'mock',
+      generatedAt: '2026-12-10T15:02:00Z',
+    });
+
+    expect(
+      await store.getPrimerForNode(p1!.profileId, p1!.activeGraphId, 'bayesian_inference'),
+    ).toBeDefined();
+
     await store.deleteProfile(p1!.profileId);
 
     expect(await store.getProfile(p1!.profileId)).toBeUndefined();
@@ -150,6 +168,9 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
     expect(
       await store.listSessionsForNode(p1!.profileId, p1!.activeGraphId, 'bayesian_inference'),
     ).toHaveLength(0);
+    expect(
+      await store.getPrimerForNode(p1!.profileId, p1!.activeGraphId, 'bayesian_inference'),
+    ).toBeUndefined();
     expect(await store.getProfile(p2!.profileId)).toBeDefined();
     expect((await store.listGraphsForProfile(p2!.profileId)).length).toBeGreaterThan(0);
   });

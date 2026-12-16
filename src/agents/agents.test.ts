@@ -17,8 +17,10 @@ import {
   evaluateSessionTranscript,
   extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
+  extractAndParsePrimerPayload,
   fetchAvailableModels,
   generateBridgeNodes,
+  generateNodePrimer,
   streamTutorTurn,
 } from './index';
 
@@ -390,5 +392,68 @@ describe('Stepping-stone Bridge Agent (Mock & JSON fallback)', () => {
     expect(parsed.fromAnchorId).toBe('anchor_a');
     expect(parsed.toTargetId).toBe('frontier_z');
     expect(parsed.steps[0]?.id).toBe('step_one');
+  });
+});
+
+describe('Expository Primer Agent & VisualBlock validation', () => {
+  it('generates anchored Mock primers with interactive plot, diagram, and timeline visuals', async () => {
+    const attentionPrimer = await generateNodePrimer({
+      context: makeContext({ sessionMode: 'SCAFFOLD' }),
+      providerId: 'mock',
+    });
+
+    expect(attentionPrimer.nodeId).toBe('self_attention_transformers');
+    expect(attentionPrimer.bridgeFromAnchors).toContain('Linear Algebra & Vector Spaces');
+    expect(attentionPrimer.visuals.some((v) => v.type === 'plot' && v.sliders.length > 0)).toBe(
+      true,
+    );
+    expect(attentionPrimer.visuals.some((v) => v.type === 'diagram')).toBe(true);
+
+    const historyPrimer = await generateNodePrimer({
+      context: makeContext({
+        targetNode: {
+          id: 'silk_road_trade',
+          label: 'Silk Road Trade Networks',
+          summary: 'Interconnected overland and maritime exchange corridors across Eurasia.',
+          currentProficiency: 0,
+          semanticDistanceFromFrontier: 0.5,
+          existingMisconceptions: [],
+        },
+        sessionMode: 'FRONTIER',
+      }),
+      providerId: 'mock',
+    });
+    expect(historyPrimer.visuals.some((v) => v.type === 'timeline')).toBe(true);
+  });
+
+  it('salvages valid visual blocks when a free model emits one malformed visual', () => {
+    const raw = [
+      '```json',
+      JSON.stringify({
+        title: 'Bayes Rule Primer',
+        bridgeFromAnchors: 'Builds on conditional probability.',
+        sections: [{ heading: 'Posterior Update', bodyMarkdown: 'Multiply prior by likelihood.' }],
+        workedExample: { title: 'Medical Test', contentMarkdown: 'Base rate matters.' },
+        commonPitfall: 'Ignoring base rate.',
+        visuals: [
+          { type: 'plot', title: 'Broken plot missing series and domain' },
+          {
+            type: 'timeline',
+            title: 'History of Bayes',
+            events: [
+              { dateLabel: '1763', title: 'Thomas Bayes', summary: 'Posthumous essay published.' },
+              { dateLabel: '1812', title: 'Laplace', summary: 'Generalized modern Bayes theorem.' },
+            ],
+          },
+        ],
+        selfCheckPrompt: 'Why does a rare disease make false positives dominate?',
+      }),
+      '```',
+    ].join('\n');
+
+    const parsed = extractAndParsePrimerPayload(raw);
+    expect(parsed.title).toBe('Bayes Rule Primer');
+    expect(parsed.visuals).toHaveLength(1);
+    expect(parsed.visuals[0]?.type).toBe('timeline');
   });
 });

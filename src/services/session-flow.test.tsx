@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ChallengeDrawer } from '../components/ChallengeDrawer';
 import { ExploreTopicBar } from '../components/ExploreTopicBar';
+import { PrimerDrawer } from '../components/PrimerDrawer';
 import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
 import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
 import type { EmbedderClient } from './embedderClient';
@@ -35,6 +36,20 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
         embedderStatus={atlas.embedderStatus}
         onExploreTopic={(topic) => atlas.exploreFreeformTopic(topic)}
       />
+      {atlas.selectedNode && atlas.selectedSessionContext && atlas.isPrimerOpen && (
+        <PrimerDrawer
+          profileId={atlas.activeProfile.profileId}
+          graphId={atlas.activeGraph.id}
+          sessionContext={atlas.selectedSessionContext}
+          providerId="mock"
+          modelId="epistemic-mock-v1"
+          apiKey={null}
+          store={store}
+          onStartChallenge={() => atlas.openChallengeForNode(atlas.selectedNode!.id)}
+          onOpenSettings={() => {}}
+          onClose={atlas.closePrimer}
+        />
+      )}
       {atlas.selectedNode && atlas.selectedSessionContext && atlas.isChallengeOpen && (
         <ChallengeDrawer
           sessionContext={atlas.selectedSessionContext}
@@ -480,5 +495,73 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
       ),
     ).toBe(true);
     expect(latestAtlas.nodeMetrics.get(firstStepId)?.recommendedMode).toBe('SCAFFOLD');
+  });
+
+  it('opens PrimerDrawer with interactive plot sliders and diagram, caches locally with zero mastery credit, and hands off to ChallengeDrawer', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises();
+
+    const targetId = 'self_attention_transformers';
+    expect(latestAtlas.activeGraph.nodes.find((n) => n.id === targetId)?.proficiency.score).toBe(0);
+
+    await act(async () => {
+      latestAtlas.openPrimerForNode(targetId);
+    });
+    await flushPromises(6);
+
+    // Primer rendered interactive plot, KaTeX math, and pipeline diagram
+    expect(container.textContent).toContain('How Scaled Dot-Product Self-Attention Routes Information');
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('svg[role="img"]').length).toBeGreaterThanOrEqual(2);
+
+    // Drag the interactive temperature slider and verify value updates
+    const slider = container.querySelector('input[type="range"]') as HTMLInputElement | null;
+    expect(slider).not.toBeNull();
+    const setSliderVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setSliderVal?.call(slider, '0.25');
+      slider!.dispatchEvent(new Event('input', { bubbles: true }));
+      slider!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(slider!.value).toBe('0.25');
+
+    // Reading the primer MUST NOT grant proficiency credit (Mastery Gate preserved)
+    const nodeAfterPrimer = latestAtlas.activeGraph.nodes.find((n) => n.id === targetId)!;
+    expect(nodeAfterPrimer.status).toBe('UNVISITED');
+    expect(nodeAfterPrimer.proficiency.score).toBe(0);
+
+    // Cached cleanly in profile-scoped storage
+    const cached = await store.getPrimerForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      targetId,
+    );
+    expect(cached?.nodeId).toBe(targetId);
+
+    // Handoff to Socratic ChallengeDrawer
+    const handoffBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Test Understanding'),
+    );
+    expect(handoffBtn).toBeDefined();
+    await act(async () => {
+      handoffBtn!.click();
+    });
+    await flushPromises();
+
+    expect(latestAtlas.isPrimerOpen).toBe(false);
+    expect(latestAtlas.isChallengeOpen).toBe(true);
+    expect(container.querySelector('aside[aria-label="Socratic challenge drawer"]')).not.toBeNull();
   });
 });
