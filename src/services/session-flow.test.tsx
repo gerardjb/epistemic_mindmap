@@ -455,5 +455,30 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
       latestAtlas.activeGraph.id,
     );
     expect(persistedAfterRemove?.nodes.some((n) => n.id === nodeToRemove)).toBe(false);
+
+    // Spawn stepping-stone bridge nodes from a visited node to a distant frontier node
+    const countBeforeBridge = latestAtlas.activeGraph.nodes.length;
+    const bridgeResult = await act(async () =>
+      latestAtlas.spawnBridgeToNode({
+        targetNodeId: 'diffusion_generative_models',
+        anchorNodeId: 'probability_distributions',
+        stepCount: 2,
+        providerId: 'mock',
+      }),
+    );
+    await flushPromises();
+
+    expect(bridgeResult).not.toBeNull();
+    expect(bridgeResult?.stepNodes).toHaveLength(2);
+    expect(latestAtlas.activeGraph.nodes.length).toBe(countBeforeBridge + 2);
+
+    // First stepping stone connects directly to probability_distributions with scaffold weight
+    const firstStepId = bridgeResult!.stepNodes[0]!.id;
+    expect(
+      latestAtlas.activeGraph.edges.some(
+        (e) => e.source === 'probability_distributions' && e.target === firstStepId,
+      ),
+    ).toBe(true);
+    expect(latestAtlas.nodeMetrics.get(firstStepId)?.recommendedMode).toBe('SCAFFOLD');
   });
 });

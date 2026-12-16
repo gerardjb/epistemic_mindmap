@@ -1,5 +1,6 @@
 import type {
   AnchorNodeContext,
+  BridgePathProposal,
   EdgeRelation,
   KnowledgeEdge,
   KnowledgeGraph,
@@ -415,6 +416,173 @@ export function removeNodeFromGraph(graph: KnowledgeGraph, nodeId: string): Know
     ...graph,
     nodes: graph.nodes.filter((node) => node.id !== nodeId),
     edges: graph.edges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId),
+  };
+}
+
+function interpolateNormalizedVectors(
+  a: readonly number[],
+  b: readonly number[],
+  t: number,
+): number[] {
+  const blended = new Array<number>(a.length);
+  let normSq = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const val = (a[i] ?? 0) * (1 - t) + (b[i] ?? 0) * t;
+    blended[i] = val;
+    normSq += val * val;
+  }
+  const norm = Math.sqrt(normSq);
+  if (norm === 0) return blended.map(() => 0);
+  return blended.map((val) => roundTo(val / norm, 6));
+}
+
+export type AddBridgePathResult = {
+  graph: KnowledgeGraph;
+  addedNodeIds: string[];
+  chainNodeIds: string[];
+};
+
+/**
+ * Pure deterministic helper that inserts an ordered chain of stepping-stone bridge nodes
+ * between `proposal.fromAnchorId` (a known/visited node) and `proposal.toTargetId`
+ * (a distant frontier node).
+ *
+ * - Deduplicates against existing node IDs and edges.
+ * - Uses worker-computed embeddings when supplied, or L2-normalized vector interpolation
+ *   between anchor and target embeddings when both endpoints are embedded.
+ * - Links `fromAnchor -> step1 -> ... -> stepK -> toTarget` with strong scaffold weights
+ *   so the stepping stones visually and topologically span the gap.
+ */
+export function addBridgePathToGraph(
+  graph: KnowledgeGraph,
+  proposal: BridgePathProposal,
+  embeddingsById?: Readonly<Record<string, number[]>>,
+): AddBridgePathResult {
+  const anchorNode = graph.nodes.find((n) => n.id === proposal.fromAnchorId);
+  const targetNode = graph.nodes.find((n) => n.id === proposal.toTargetId);
+
+  if (!anchorNode) {
+    throw new Error(`Anchor node "${proposal.fromAnchorId}" not found in graph "${graph.id}".`);
+  }
+  if (!targetNode) {
+    throw new Error(`Target node "${proposal.toTargetId}" not found in graph "${graph.id}".`);
+  }
+  if (proposal.steps.length === 0) {
+    return {
+      graph,
+      addedNodeIds: [],
+      chainNodeIds: [anchorNode.id, targetNode.id],
+    };
+  }
+
+  const existingIds = new Set(graph.nodes.map((n) => n.id));
+  const nextNodes: KnowledgeNode[] = [...graph.nodes];
+  const nextEdges: KnowledgeEdge[] = [...graph.edges];
+  const addedNodeIds: string[] = [];
+  const stepNodeIds: string[] = [];
+
+  const hasEdge = (a: string, b: string) =>
+    nextEdges.some(
+      (edge) =>
+        (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
+    );
+
+  const canInterpolateEndpoints =
+    Array.isArray(anchorNode.embedding) &&
+    Array.isArray(targetNode.embedding) &&
+    anchorNode.embedding.length > 0 &&
+    anchorNode.embedding.length === targetNode.embedding.length;
+
+  const totalSteps = proposal.steps.length;
+  let prevId = anchorNode.id;
+
+  for (let i = 0; i < totalSteps; i += 1) {
+    const step = proposal.steps[i]!;
+    const baseId = slugifyTopicId(step.id || step.label);
+    const existingByLabel = nextNodes.find(
+      (n) => n.label.trim().toLowerCase() === step.label.trim().toLowerCase(),
+    );
+
+    let stepId: string;
+    if (existingByLabel) {
+      stepId = existingByLabel.id;
+    } else {
+      stepId = baseId;
+      let suffix = 2;
+      while (existingIds.has(stepId)) {
+        stepId = `${baseId}_${suffix}`;
+        suffix += 1;
+      }
+      existingIds.add(stepId);
+
+      // Blend real MiniLM vector (if available) or endpoint interpolation so intermediate
+      // stepping stones sit cleanly along the semantic span between anchor and frontier.
+      const providedVector = embeddingsById?.[step.id] ?? embeddingsById?.[stepId];
+      let resolvedEmbedding: number[] | undefined =
+        providedVector && providedVector.length > 0 ? providedVector : undefined;
+
+      if (!resolvedEmbedding && canInterpolateEndpoints) {
+        const t = (i + 1) / (totalSteps + 1);
+        resolvedEmbedding = interpolateNormalizedVectors(
+          anchorNode.embedding!,
+          targetNode.embedding!,
+          t,
+        );
+      }
+
+      nextNodes.push({
+        id: stepId,
+        label: step.label.trim(),
+        summary: step.summary.trim(),
+        domain: step.domain?.trim() || targetNode.domain || anchorNode.domain || 'Bridge Concepts',
+        ...(resolvedEmbedding ? { embedding: resolvedEmbedding } : {}),
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        misconceptions: [],
+      });
+      addedNodeIds.push(stepId);
+    }
+
+    stepNodeIds.push(stepId);
+
+    if (prevId !== stepId && !hasEdge(prevId, stepId)) {
+      // First bridge step gets weight 0.80 (distance 0.20 < 0.35 => SCAFFOLD mode in fallback)
+      const stepWeight = roundTo(Math.max(0.72, 0.82 - i * 0.03), 2);
+      nextEdges.push({
+        source: prevId,
+        target: stepId,
+        relation: step.relationToPrevious,
+        weight: stepWeight,
+      });
+    }
+
+    prevId = stepId;
+  }
+
+  // Connect the final stepping stone to the frontier target node
+  if (prevId !== targetNode.id && !hasEdge(prevId, targetNode.id)) {
+    nextEdges.push({
+      source: prevId,
+      target: targetNode.id,
+      relation: 'prerequisite',
+      weight: 0.76,
+    });
+  }
+
+  return {
+    graph: {
+      ...graph,
+      nodes: nextNodes,
+      edges: nextEdges,
+    },
+    addedNodeIds,
+    chainNodeIds: [anchorNode.id, ...stepNodeIds, targetNode.id],
   };
 }
 

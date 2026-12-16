@@ -42,6 +42,7 @@ export function App() {
     socraticStrict,
     isChallengeOpen,
     isExploringTopic,
+    isSpawningBridge,
     embedderStatus,
     statusNotice,
     clearStatusNotice,
@@ -59,6 +60,7 @@ export function App() {
     applySessionEvaluation,
     addProposedCandidatesToGraph,
     removeNode,
+    spawnBridgeToNode,
     exploreFreeformTopic,
     exportActiveCartridge,
     importCartridgeFromJson,
@@ -88,6 +90,11 @@ export function App() {
 
   const existingNodeIds = useMemo(
     () => activeGraph.nodes.map((node) => node.id),
+    [activeGraph.nodes],
+  );
+
+  const visitedNodes = useMemo(
+    () => activeGraph.nodes.filter((node) => node.status === 'VISITED'),
     [activeGraph.nodes],
   );
 
@@ -246,6 +253,20 @@ export function App() {
             metrics={selectedMetrics}
             sessionContext={selectedSessionContext}
             sessionHistory={selectedNodeSessions}
+            visitedNodes={visitedNodes}
+            isSpawningBridge={isSpawningBridge}
+            onSpawnBridge={async ({ anchorNodeId, stepCount }) => {
+              const result = await spawnBridgeToNode({
+                targetNodeId: selectedNode.id,
+                anchorNodeId,
+                stepCount,
+                providerId: activeProvider,
+                modelId: activeModelId,
+                apiKey: getApiKey(activeProvider),
+              });
+              return result ? result.stepNodes : null;
+            }}
+            onSelectNode={selectNode}
             onStartSession={() => openChallengeForNode(selectedNode.id)}
             onRemoveNode={() => void removeNode(selectedNode.id)}
             onClose={() => selectNode(null)}

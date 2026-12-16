@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { generateBridgeNodes } from '../agents';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
+  addBridgePathToGraph,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
   applyCartographerDiffToGraph,
@@ -13,6 +15,7 @@ import {
   computeRadialTargetRadiusPx,
   mergeNodeEmbeddingsIntoGraph,
   removeNodeFromGraph,
+  type AddBridgePathResult,
   type AddFreeformTopicResult,
   type ComputedNodeMetrics,
   type NodeVisualCategory,
@@ -134,6 +137,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const [isChallengeOpen, setIsChallengeOpen] = useState<boolean>(false);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [isExploringTopic, setIsExploringTopic] = useState<boolean>(false);
+  const [isSpawningBridge, setIsSpawningBridge] = useState<boolean>(false);
   const [selectedNodeSessions, setSelectedNodeSessions] = useState<SessionRecord[]>([]);
   const [statusNotice, setStatusNotice] = useState<AtlasStatusNotice | null>(null);
   const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus>(() => ({
@@ -755,6 +759,107 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   );
 
   /**
+   * Generates and places ordered stepping-stone bridge nodes spanning a known/visited
+   * anchor node and an unvisited frontier node. Embeds the new bridge concepts off-main-thread
+   * via the MiniLM Web Worker when available, falls back cleanly to normalized interpolation
+   * or scaffold link weights otherwise, and persists to IndexedDB.
+   */
+  const spawnBridgeToNode = useCallback(
+    async (params: {
+      targetNodeId: string;
+      anchorNodeId?: string;
+      stepCount?: number;
+      providerId: ProviderId;
+      modelId?: string;
+      apiKey?: string | null;
+    }): Promise<(AddBridgePathResult & { stepNodes: KnowledgeNode[] }) | null> => {
+      const currentGraph = activeGraphRef.current;
+      const targetNode = currentGraph.nodes.find((n) => n.id === params.targetNodeId);
+      if (!targetNode) return null;
+
+      const visitedNodes = currentGraph.nodes
+        .filter((n) => n.status === 'VISITED' && n.id !== targetNode.id)
+        .sort((a, b) => b.proficiency.score - a.proficiency.score);
+
+      const anchorNode =
+        (params.anchorNodeId
+          ? visitedNodes.find((n) => n.id === params.anchorNodeId)
+          : undefined) ?? visitedNodes[0];
+
+      if (!anchorNode) {
+        setStatusNotice({
+          type: 'error',
+          message: 'Visit at least one concept first before generating a stepping-stone bridge.',
+        });
+        return null;
+      }
+
+      setIsSpawningBridge(true);
+      try {
+        const proposal = await generateBridgeNodes({
+          anchorNode,
+          targetNode,
+          audienceLevel: activeProfileRef.current.audienceLevel,
+          existingNodeIds: currentGraph.nodes.map((n) => n.id),
+          stepCount: params.stepCount ?? 2,
+          providerId: params.providerId,
+          modelId: params.modelId,
+          apiKey: params.apiKey,
+        });
+
+        let embeddingsById: Record<string, number[]> | undefined;
+        if (embedder.isSupported) {
+          try {
+            embeddingsById = await embedder.embedBatch(
+              proposal.steps.map((step) => ({
+                id: step.id,
+                text: buildNodeEmbeddingText(step),
+              })),
+            );
+          } catch {
+            // Gracefully fall back to normalized endpoint interpolation / scaffold weights
+            embeddingsById = undefined;
+          }
+        }
+
+        const result = addBridgePathToGraph(activeGraphRef.current, proposal, embeddingsById);
+        activeGraphRef.current = result.graph;
+        setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
+        await store.saveGraphForProfile(activeProfileRef.current.profileId, result.graph);
+
+        const stepNodeIds = result.chainNodeIds.slice(1, -1);
+        const stepNodes = stepNodeIds
+          .map((id) => result.graph.nodes.find((n) => n.id === id))
+          .filter((n): n is KnowledgeNode => Boolean(n));
+
+        setStatusNotice({
+          type: 'success',
+          message: `Spawned ${stepNodes.length} stepping-stone bridge node${
+            stepNodes.length === 1 ? '' : 's'
+          } spanning "${anchorNode.label}" → "${targetNode.label}".`,
+        });
+
+        return {
+          ...result,
+          stepNodes,
+        };
+      } catch (error) {
+        setStatusNotice({
+          type: 'error',
+          message:
+            error instanceof Error
+              ? `Bridge generation failed: ${error.message}`
+              : 'Failed to generate stepping-stone bridge nodes.',
+        });
+        return null;
+      } finally {
+        setIsSpawningBridge(false);
+      }
+    },
+    [embedder, store],
+  );
+
+  /**
    * Free-Form "Explore Topic" pathway:
    * Embeds the arbitrary topic locally via the Web Worker (falling back cleanly if offline),
    * computes its semantic distance from the visited center of mass via `topology.ts`,
@@ -886,6 +991,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     isChallengeOpen,
     isHydrated,
     isExploringTopic,
+    isSpawningBridge,
     embedderStatus,
     storageBackend: store.backend,
     statusNotice,
@@ -909,6 +1015,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     applySessionEvaluation,
     addProposedCandidatesToGraph,
     removeNode,
+    spawnBridgeToNode,
     exploreFreeformTopic,
     exportActiveCartridge,
     exportActiveCartridgeJson,

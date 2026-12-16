@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Compass,
+  GitBranch,
   History,
   Layers,
+  Loader2,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -45,6 +48,13 @@ export type NodeInspectorProps = {
   metrics: ComputedNodeMetrics;
   sessionContext: SessionContext;
   sessionHistory?: SessionRecord[];
+  visitedNodes?: KnowledgeNode[];
+  isSpawningBridge?: boolean;
+  onSpawnBridge?: (options: {
+    anchorNodeId: string;
+    stepCount: number;
+  }) => Promise<KnowledgeNode[] | null>;
+  onSelectNode?: (nodeId: string) => void;
   onStartSession: () => void;
   onRemoveNode?: () => void;
   onClose: () => void;
@@ -55,19 +65,46 @@ export function NodeInspector({
   metrics,
   sessionContext,
   sessionHistory = [],
+  visitedNodes = [],
+  isSpawningBridge = false,
+  onSpawnBridge,
+  onSelectNode,
   onStartSession,
   onRemoveNode,
   onClose,
 }: NodeInspectorProps) {
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [selectedAnchorId, setSelectedAnchorId] = useState<string>('');
+  const [bridgeStepCount, setBridgeStepCount] = useState<number>(2);
+  const [spawnedSteps, setSpawnedSteps] = useState<KnowledgeNode[]>([]);
+
+  const sortedVisitedNodes = [...visitedNodes]
+    .filter((n) => n.id !== node.id)
+    .sort((a, b) => b.proficiency.score - a.proficiency.score);
+
+  const defaultAnchorId =
+    sessionContext.anchorNodes[0]?.id ?? sortedVisitedNodes[0]?.id ?? '';
 
   useEffect(() => {
     setConfirmingRemove(false);
-  }, [node.id]);
+    setSpawnedSteps([]);
+    setSelectedAnchorId(defaultAnchorId);
+  }, [defaultAnchorId, node.id]);
 
   const modeInfo = MODE_META[metrics.recommendedMode];
   const scorePct = Math.round(node.proficiency.score * 100);
   const retentionPct = Math.round(metrics.retentionProbability * 100);
+
+  const handleSpawnBridge = async () => {
+    if (!onSpawnBridge || !selectedAnchorId || isSpawningBridge) return;
+    const created = await onSpawnBridge({
+      anchorNodeId: selectedAnchorId,
+      stepCount: bridgeStepCount,
+    });
+    if (created && created.length > 0) {
+      setSpawnedSteps(created);
+    }
+  };
 
   return (
     <aside
@@ -184,6 +221,105 @@ export function NodeInspector({
           </div>
           <p className="mt-1 text-xs opacity-90">{modeInfo.description}</p>
         </div>
+
+        {/* Stepping-Stone Bridge Generator for Unvisited / Frontier Nodes */}
+        {node.status === 'UNVISITED' && sortedVisitedNodes.length > 0 && onSpawnBridge && (
+          <div className="space-y-2.5 rounded-xl border border-indigo-200/90 bg-indigo-50/55 p-3.5 text-xs dark:border-indigo-500/30 dark:bg-indigo-950/25">
+            <div className="flex items-center gap-1.5 font-semibold text-indigo-900 dark:text-indigo-200">
+              <GitBranch className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Stepping-Stone Bridge</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+              Spawn intermediate concepts spanning a mastered concept to{' '}
+              <strong className="font-semibold text-slate-800 dark:text-slate-100">
+                {node.label}
+              </strong>{' '}
+              so you can scaffold across the gap step by step.
+            </p>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                Bridge from known node:
+                <select
+                  value={selectedAnchorId}
+                  disabled={isSpawningBridge}
+                  onChange={(event) => setSelectedAnchorId(event.target.value)}
+                  aria-label="Bridge from known node"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {sortedVisitedNodes.map((anchor) => (
+                    <option key={anchor.id} value={anchor.id}>
+                      {anchor.label} ({Math.round(anchor.proficiency.score * 100)}%)
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1" role="group" aria-label="Bridge step count">
+                  {[2, 3].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      disabled={isSpawningBridge}
+                      onClick={() => setBridgeStepCount(count)}
+                      className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                        bridgeStepCount === count
+                          ? 'border-indigo-500 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-500'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      {count} steps
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!selectedAnchorId || isSpawningBridge}
+                  onClick={() => void handleSpawnBridge()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                >
+                  {isSpawningBridge ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Building...</span>
+                    </>
+                  ) : (
+                    <>
+                      <GitBranch className="h-3.5 w-3.5" />
+                      <span>Spawn Bridge Nodes</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {spawnedSteps.length > 0 && (
+              <div className="space-y-1.5 border-t border-indigo-200/70 pt-2.5 dark:border-indigo-500/20">
+                <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  Stepping Stones Added to Map:
+                </div>
+                <ol className="space-y-1">
+                  {spawnedSteps.map((step, index) => (
+                    <li key={step.id}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectNode?.(step.id)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-indigo-200/80 bg-white px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-800 transition hover:border-indigo-400 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-400 dark:hover:text-indigo-300"
+                      >
+                        <span className="truncate">
+                          {index + 1}. {step.label}
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0 text-indigo-500" />
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Anchor Nodes injected into Sub-Agent Context */}
         {sessionContext.anchorNodes.length > 0 && (

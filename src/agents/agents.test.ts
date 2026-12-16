@@ -15,8 +15,10 @@ import {
   buildSystemPromptForMode,
   createLanguageModel,
   evaluateSessionTranscript,
+  extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
   fetchAvailableModels,
+  generateBridgeNodes,
   streamTutorTurn,
 } from './index';
 
@@ -334,5 +336,59 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     expect(() =>
       extractAndParseCartographerDiff('Sorry, I cannot evaluate this right now.', 'backpropagation'),
     ).toThrow();
+  });
+});
+
+describe('Stepping-stone Bridge Agent (Mock & JSON fallback)', () => {
+  it('generates ordered stepping-stone nodes in Mock mode without colliding with existing IDs', async () => {
+    const proposal = await generateBridgeNodes({
+      anchorNode: {
+        id: 'probability_distributions',
+        label: 'Probability & Likelihood',
+        summary: 'Random variables and distributions.',
+        domain: 'ML & AI',
+      },
+      targetNode: {
+        id: 'diffusion_generative_models',
+        label: 'Diffusion Generative Models',
+        summary: 'Reversing Gaussian noise schedules via score functions.',
+        domain: 'ML & AI',
+      },
+      audienceLevel: 'adult_expert',
+      existingNodeIds: ['probability_distributions', 'diffusion_generative_models'],
+      stepCount: 2,
+      providerId: 'mock',
+    });
+
+    expect(proposal.fromAnchorId).toBe('probability_distributions');
+    expect(proposal.toTargetId).toBe('diffusion_generative_models');
+    expect(proposal.steps).toHaveLength(2);
+    expect(proposal.steps.every((s) => s.id !== 'diffusion_generative_models')).toBe(true);
+  });
+
+  it('extracts BridgePathProposal cleanly from markdown-fenced free-model JSON output', () => {
+    const raw = [
+      'Sure! Here are two intermediate concepts:',
+      '```json',
+      '{',
+      '  "fromAnchorId": "ignored",',
+      '  "toTargetId": "ignored",',
+      '  "steps": [',
+      '    {',
+      '      "id": "step_one",',
+      '      "label": "Intermediate Principle",',
+      '      "summary": "Connects the anchor mechanism to the frontier.",',
+      '      "relationToPrevious": "analogous",',
+      '      "bridgeRationale": "Lowers the conceptual jump."',
+      '    }',
+      '  ]',
+      '}',
+      '```',
+    ].join('\n');
+
+    const parsed = extractAndParseBridgeProposal(raw, 'anchor_a', 'frontier_z');
+    expect(parsed.fromAnchorId).toBe('anchor_a');
+    expect(parsed.toTargetId).toBe('frontier_z');
+    expect(parsed.steps[0]?.id).toBe('step_one');
   });
 });

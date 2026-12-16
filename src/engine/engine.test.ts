@@ -13,6 +13,7 @@ import {
   RADIAL_SCAFFOLD_BOUNDARY_PX,
   RETENTION_REVIEW_THRESHOLD,
   SCAFFOLD_DISTANCE_THRESHOLD,
+  addBridgePathToGraph,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
   applyCartographerDiff,
@@ -492,5 +493,98 @@ describe('topology engine: cosine projection and mode routing', () => {
       false,
     );
     expect(() => GraphSchema.parse(pruned)).not.toThrow();
+  });
+
+  it('spawns stepping-stone bridge nodes spanning a known anchor node and a distant frontier node', () => {
+    const graph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'bridge_test',
+      title: 'Bridge Test',
+      description: '',
+      defaultAudienceLevel: 'adult_expert',
+      nodes: [
+        {
+          id: 'known_anchor',
+          label: 'Linear Algebra',
+          summary: 'Vectors and dot products.',
+          embedding: [1, 0, 0],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.92,
+            stabilityDays: 25,
+            lastReviewed: '2026-12-10T00:00:00Z',
+            evidenceCount: 5,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'distant_frontier',
+          label: 'Quantum Error Correction',
+          summary: 'Protecting logical qubits via stabilizer codes.',
+          embedding: [0, 0, 1],
+          status: 'UNVISITED',
+          proficiency: {
+            score: 0,
+            stabilityDays: 0,
+            lastReviewed: null,
+            evidenceCount: 0,
+            hasCausalExplanation: false,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [{ source: 'known_anchor', target: 'distant_frontier', relation: 'related', weight: 0.22 }],
+    };
+
+    const result = addBridgePathToGraph(graph, {
+      fromAnchorId: 'known_anchor',
+      toTargetId: 'distant_frontier',
+      steps: [
+        {
+          id: 'hilbert_spaces',
+          label: 'Complex Vector & Hilbert Spaces',
+          summary: 'Inner product spaces over complex numbers.',
+          relationToPrevious: 'extends',
+          bridgeRationale: 'Extends real vectors into complex state spaces.',
+        },
+        {
+          id: 'pauli_stabilizers',
+          label: 'Pauli Operators & Parity Checks',
+          summary: 'Detecting bit/phase flips via commuting operators.',
+          relationToPrevious: 'prerequisite',
+          bridgeRationale: 'Directly prepares stabilizer error correction.',
+        },
+      ],
+    });
+
+    expect(() => GraphSchema.parse(result.graph)).not.toThrow();
+    expect(result.addedNodeIds).toEqual(['hilbert_spaces', 'pauli_stabilizers']);
+    expect(result.chainNodeIds).toEqual([
+      'known_anchor',
+      'hilbert_spaces',
+      'pauli_stabilizers',
+      'distant_frontier',
+    ]);
+
+    // Check monotonic semantic distances from visited center of mass:
+    // known_anchor (0) < step1 < step2 < distant_frontier (1)
+    const center = computeVisitedCenterOfMass(result.graph.nodes);
+    const step1 = result.graph.nodes.find((n) => n.id === 'hilbert_spaces')!;
+    const step2 = result.graph.nodes.find((n) => n.id === 'pauli_stabilizers')!;
+    const target = result.graph.nodes.find((n) => n.id === 'distant_frontier')!;
+
+    const d1 = computeNodeSemanticDistance(step1, result.graph, center);
+    const d2 = computeNodeSemanticDistance(step2, result.graph, center);
+    const dTarget = computeNodeSemanticDistance(target, result.graph, center);
+
+    expect(d1).toBeGreaterThan(0);
+    expect(d1).toBeLessThan(d2);
+    expect(d2).toBeLessThan(dTarget);
+
+    // Chained edges connect anchor -> step1 -> step2 -> target
+    expect(result.graph.edges.some((e) => e.source === 'known_anchor' && e.target === 'hilbert_spaces')).toBe(true);
+    expect(result.graph.edges.some((e) => e.source === 'hilbert_spaces' && e.target === 'pauli_stabilizers')).toBe(true);
+    expect(result.graph.edges.some((e) => e.source === 'pauli_stabilizers' && e.target === 'distant_frontier')).toBe(true);
   });
 });

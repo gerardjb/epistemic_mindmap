@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -26,6 +26,7 @@ import type {
 import type { SessionEvaluationOutcome } from '../services/useAtlasState';
 import { useChallengeSession } from '../services/useChallengeSession';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
+import { RichMessageContent } from './RichMessageContent';
 
 const MODE_STYLE: Record<
   SessionMode,
@@ -57,31 +58,6 @@ const QUALITY_LABELS: Record<1 | 2 | 3 | 4, string> = {
   3: '3 / 4 · Causal Understanding',
   4: '4 / 4 · Deep Transfer Mastery',
 };
-
-/**
- * Lightweight, safe inline emphasis renderer for `**bold**` and `*italic*`
- * without using dangerouslySetInnerHTML.
- */
-function renderInlineEmphasis(text: string): ReactNode[] {
-  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
-  return tokens.map((token, idx) => {
-    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
-      return (
-        <strong key={idx} className="font-semibold text-slate-900 dark:text-slate-50">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
-      return (
-        <em key={idx} className="italic">
-          {token.slice(1, -1)}
-        </em>
-      );
-    }
-    return <span key={idx}>{token}</span>;
-  });
-}
 
 export type ChallengeDrawerProps = {
   sessionContext: SessionContext;
@@ -333,9 +309,10 @@ export function ChallengeDrawer({
                 >
                   {isUser ? 'You' : `${activeContext.sessionMode} Tutor`}
                 </div>
-                <div className="whitespace-pre-wrap">
-                  {isUser ? message.content : renderInlineEmphasis(message.content)}
-                </div>
+                <RichMessageContent
+                  content={message.content}
+                  variant={isUser ? 'user' : 'assistant'}
+                />
               </div>
             </div>
           );
@@ -349,9 +326,11 @@ export function ChallengeDrawer({
                 <Loader2 className="h-3 w-3 animate-spin" />
                 <span>{activeContext.sessionMode} Tutor streaming...</span>
               </div>
-              <div className="whitespace-pre-wrap">
-                {streamingText ? renderInlineEmphasis(streamingText) : 'Thinking...'}
-              </div>
+              {streamingText ? (
+                <RichMessageContent content={streamingText} variant="assistant" />
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">Thinking...</span>
+              )}
             </div>
           </div>
         )}

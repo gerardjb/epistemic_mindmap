@@ -79,3 +79,24 @@ export const CartographerDiffSchema = z.object({
   proposedAdjacentNodes: z.array(CandidateNodeSchema).max(4).default([]),
 });
 export type CartographerDiff = z.infer<typeof CartographerDiffSchema>;
+
+export const BridgeStepSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  summary: z.string().min(1),
+  domain: z.string().min(1).optional(),
+  relationToPrevious: EdgeRelationSchema.default('prerequisite'),
+  bridgeRationale: z.string().min(1),
+});
+export type BridgeStep = z.infer<typeof BridgeStepSchema>;
+
+/**
+ * Ordered stepping-stone concepts that span the semantic distance between
+ * an owned anchor node and a distant unvisited frontier node.
+ */
+export const BridgePathProposalSchema = z.object({
+  fromAnchorId: z.string().min(1),
+  toTargetId: z.string().min(1),
+  steps: z.array(BridgeStepSchema).min(1).max(3),
+});
+export type BridgePathProposal = z.infer<typeof BridgePathProposalSchema>;

@@ -22,6 +22,18 @@ export default defineConfig({
           if (id.includes('dexie') || id.includes('zod')) {
             return 'storage-schema-vendor';
           }
+          if (
+            id.includes('katex') ||
+            id.includes('react-markdown') ||
+            id.includes('remark-') ||
+            id.includes('rehype-') ||
+            id.includes('micromark') ||
+            id.includes('mdast') ||
+            id.includes('hast') ||
+            id.includes('unified')
+          ) {
+            return 'markdown-math-vendor';
+          }
           if (id.includes('react-dom') || id.includes('/react/') || id.includes('\\react\\')) {
             return 'react-vendor';
           }

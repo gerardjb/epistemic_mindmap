@@ -7,3 +7,4 @@ export * from './frontierAgent';
 export * from './mockAgent';
 export * from './tutor';
 export * from './cartographer';
+export * from './bridgeAgent';
