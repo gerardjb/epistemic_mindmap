@@ -12,15 +12,15 @@ import {
   buildFrontierSystemPrompt,
   buildReviewSystemPrompt,
   buildScaffoldSystemPrompt,
+  buildStreamingPrimerSystemPrompt,
   buildSystemPromptForMode,
   createLanguageModel,
   evaluateSessionTranscript,
   extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
-  extractAndParsePrimerPayload,
   fetchAvailableModels,
   generateBridgeNodes,
-  generateNodePrimer,
+  streamNodePrimer,
   streamTutorTurn,
 } from './index';
 
@@ -395,21 +395,24 @@ describe('Stepping-stone Bridge Agent (Mock & JSON fallback)', () => {
   });
 });
 
-describe('Expository Primer Agent & VisualBlock validation', () => {
-  it('generates anchored Mock primers with interactive plot, diagram, and timeline visuals', async () => {
-    const attentionPrimer = await generateNodePrimer({
+describe('Streaming Expository Primer Agent', () => {
+  it('streams anchored Mock primers with inline epistemic-visual plot, diagram, and timeline blocks', async () => {
+    const chunks: string[] = [];
+    const attentionPrimer = await streamNodePrimer({
       context: makeContext({ sessionMode: 'SCAFFOLD' }),
       providerId: 'mock',
+      mockChunkDelayMs: 0,
+      onToken: (chunk) => chunks.push(chunk),
     });
 
+    expect(chunks.length).toBeGreaterThan(2);
     expect(attentionPrimer.nodeId).toBe('self_attention_transformers');
-    expect(attentionPrimer.bridgeFromAnchors).toContain('Linear Algebra & Vector Spaces');
-    expect(attentionPrimer.visuals.some((v) => v.type === 'plot' && v.sliders.length > 0)).toBe(
-      true,
-    );
-    expect(attentionPrimer.visuals.some((v) => v.type === 'diagram')).toBe(true);
+    expect(attentionPrimer.markdownBody).toContain('Linear Algebra & Vector Spaces');
+    expect(attentionPrimer.markdownBody).toContain('```epistemic-visual');
+    expect(attentionPrimer.markdownBody).toContain('"type":"plot"');
+    expect(attentionPrimer.markdownBody).toContain('"type":"diagram"');
 
-    const historyPrimer = await generateNodePrimer({
+    const historyPrimer = await streamNodePrimer({
       context: makeContext({
         targetNode: {
           id: 'silk_road_trade',
@@ -422,38 +425,15 @@ describe('Expository Primer Agent & VisualBlock validation', () => {
         sessionMode: 'FRONTIER',
       }),
       providerId: 'mock',
+      mockChunkDelayMs: 0,
     });
-    expect(historyPrimer.visuals.some((v) => v.type === 'timeline')).toBe(true);
+    expect(historyPrimer.markdownBody).toContain('"type":"timeline"');
   });
 
-  it('salvages valid visual blocks when a free model emits one malformed visual', () => {
-    const raw = [
-      '```json',
-      JSON.stringify({
-        title: 'Bayes Rule Primer',
-        bridgeFromAnchors: 'Builds on conditional probability.',
-        sections: [{ heading: 'Posterior Update', bodyMarkdown: 'Multiply prior by likelihood.' }],
-        workedExample: { title: 'Medical Test', contentMarkdown: 'Base rate matters.' },
-        commonPitfall: 'Ignoring base rate.',
-        visuals: [
-          { type: 'plot', title: 'Broken plot missing series and domain' },
-          {
-            type: 'timeline',
-            title: 'History of Bayes',
-            events: [
-              { dateLabel: '1763', title: 'Thomas Bayes', summary: 'Posthumous essay published.' },
-              { dateLabel: '1812', title: 'Laplace', summary: 'Generalized modern Bayes theorem.' },
-            ],
-          },
-        ],
-        selfCheckPrompt: 'Why does a rare disease make false positives dominate?',
-      }),
-      '```',
-    ].join('\n');
-
-    const parsed = extractAndParsePrimerPayload(raw);
-    expect(parsed.title).toBe('Bayes Rule Primer');
-    expect(parsed.visuals).toHaveLength(1);
-    expect(parsed.visuals[0]?.type).toBe('timeline');
+  it('builds streaming primer system prompts with audience register and epistemic-visual instructions', () => {
+    const prompt = buildStreamingPrimerSystemPrompt(makeContext({ sessionMode: 'SCAFFOLD' }));
+    expect(prompt).toContain('epistemic-visual');
+    expect(prompt).toContain('Linear Algebra & Vector Spaces');
+    expect(prompt).toContain('adult_expert');
   });
 });

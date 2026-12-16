@@ -147,12 +147,7 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
       nodeId: 'bayesian_inference',
       audienceLevel: 'adult_expert',
       title: 'Bayesian Inference Primer',
-      bridgeFromAnchors: 'Bridges from probability distributions.',
-      sections: [{ heading: 'Prior & Likelihood', bodyMarkdown: 'Posterior combines both.' }],
-      workedExample: { title: 'Coin Flip', contentMarkdown: 'Beta prior updates to Beta posterior.' },
-      commonPitfall: 'Confusing likelihood with posterior.',
-      visuals: [],
-      selfCheckPrompt: 'Why does a strong prior dampen one noisy observation?',
+      markdownBody: '## Bridge From What You Know\nPosterior combines prior and likelihood.',
       generatedByProvider: 'mock',
       generatedAt: '2026-12-10T15:02:00Z',
     });

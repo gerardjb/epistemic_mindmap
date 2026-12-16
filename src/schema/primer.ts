@@ -101,39 +101,17 @@ export const VisualBlockSchema = z.discriminatedUnion('type', [
 ]);
 export type VisualBlock = z.infer<typeof VisualBlockSchema>;
 
-export const PrimerSectionSchema = z.object({
-  heading: z.string().min(1),
-  bodyMarkdown: z.string().min(1),
-});
-export type PrimerSection = z.infer<typeof PrimerSectionSchema>;
-
-export const PrimerWorkedExampleSchema = z.object({
-  title: z.string().min(1),
-  contentMarkdown: z.string().min(1),
-});
-export type PrimerWorkedExample = z.infer<typeof PrimerWorkedExampleSchema>;
-
-/**
- * Structured expository primer emitted by `primerAgent` before metadata stamping.
- */
-export const GeneratedPrimerPayloadSchema = z.object({
-  title: z.string().min(1),
-  bridgeFromAnchors: z.string().min(1),
-  sections: z.array(PrimerSectionSchema).min(1).max(4),
-  workedExample: PrimerWorkedExampleSchema,
-  commonPitfall: z.string().min(1),
-  visuals: z.array(VisualBlockSchema).max(2).default([]),
-  selfCheckPrompt: z.string().min(1),
-});
-export type GeneratedPrimerPayload = z.infer<typeof GeneratedPrimerPayloadSchema>;
-
 /**
  * Persisted local-first Primer cached per `[profileId+graphId+nodeId]` in IndexedDB.
+ * Stores streamed Markdown + LaTeX + inline `epistemic-visual` fenced blocks so
+ * learners start reading on token 1 without waiting for a monolithic JSON payload.
  * Viewing a primer never modifies node proficiency or mastery gating.
  */
-export const NodePrimerSchema = GeneratedPrimerPayloadSchema.extend({
+export const NodePrimerSchema = z.object({
   nodeId: z.string().min(1),
   audienceLevel: AudienceLevelSchema,
+  title: z.string().min(1),
+  markdownBody: z.string().min(1),
   generatedByProvider: ProviderIdSchema,
   generatedAt: z.iso.datetime(),
 });

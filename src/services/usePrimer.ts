@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MissingApiKeyError, generateNodePrimer } from '../agents';
+import { MissingApiKeyError, streamNodePrimer } from '../agents';
 import { sampleFunctionSeries } from '../engine';
 import type { NodePrimer, ProviderId, SessionContext } from '../schema';
 import { getDefaultAtlasStore, type AtlasPersistenceStore } from '../storage';
@@ -14,10 +14,11 @@ export type UsePrimerOptions = {
   modelId: string;
   apiKey: string | null;
   store?: AtlasPersistenceStore;
+  mockChunkDelayMs?: number;
 };
 
 /**
- * Orchestrates local IndexedDB caching and on-demand BYOK/Mock generation of
+ * Orchestrates local IndexedDB caching and single-pass live streaming of
  * expository NodePrimers. Never mutates node proficiency or retention.
  */
 export function usePrimer({
@@ -28,10 +29,12 @@ export function usePrimer({
   modelId,
   apiKey,
   store,
+  mockChunkDelayMs,
 }: UsePrimerOptions) {
   const persistence = store ?? getDefaultAtlasStore();
   const [primer, setPrimer] = useState<NodePrimer | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [streamingBody, setStreamingBody] = useState<string>('');
+  const [isStreaming, setIsStreaming] = useState<boolean>(true);
   const [isFromCache, setIsFromCache] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isMissingKeyError, setIsMissingKeyError] = useState<boolean>(false);
@@ -48,23 +51,33 @@ export function usePrimer({
     const controller = new AbortController();
     abortRef.current = controller;
 
-    setIsLoading(true);
+    setPrimer(null);
+    setStreamingBody('');
+    setIsStreaming(true);
+    setIsFromCache(false);
     setError(null);
     setIsMissingKeyError(false);
 
     try {
-      const generated = await generateNodePrimer({
+      const generated = await streamNodePrimer({
         context: latestContextRef.current,
         providerId,
         modelId,
         apiKey,
         signal: controller.signal,
+        mockChunkDelayMs,
+        onToken: (chunk) => {
+          if (!controller.signal.aborted) {
+            setStreamingBody((prev) => prev + chunk);
+          }
+        },
       });
 
       if (controller.signal.aborted) return;
 
       await persistence.savePrimerForNode(profileId, graphId, generated);
       setPrimer(generated);
+      setStreamingBody(generated.markdownBody);
       setIsFromCache(false);
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
@@ -73,19 +86,19 @@ export function usePrimer({
       if (err instanceof MissingApiKeyError) {
         setIsMissingKeyError(true);
       }
-      setError(err instanceof Error ? err.message : 'Failed to generate expository primer.');
+      setError(err instanceof Error ? err.message : 'Failed to stream expository primer.');
     } finally {
       if (!controller.signal.aborted) {
-        setIsLoading(false);
+        setIsStreaming(false);
       }
     }
-  }, [apiKey, graphId, modelId, persistence, profileId, providerId]);
+  }, [apiKey, graphId, mockChunkDelayMs, modelId, persistence, profileId, providerId]);
 
   useEffect(() => {
     let cancelled = false;
     abortRef.current?.abort();
 
-    setIsLoading(true);
+    setIsStreaming(true);
     setError(null);
     setIsMissingKeyError(false);
 
@@ -96,12 +109,13 @@ export function usePrimer({
 
         if (cached && cached.audienceLevel === audienceLevel) {
           setPrimer(cached);
+          setStreamingBody(cached.markdownBody);
           setIsFromCache(true);
-          setIsLoading(false);
+          setIsStreaming(false);
           return;
         }
       } catch {
-        // Fall through to generation on cache read error
+        // Fall through to streaming generation on cache read error
       }
 
       if (!cancelled) {
@@ -117,7 +131,8 @@ export function usePrimer({
 
   return {
     primer,
-    isLoading,
+    streamingBody,
+    isStreaming,
     isFromCache,
     error,
     isMissingKeyError,

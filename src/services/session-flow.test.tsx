@@ -45,6 +45,7 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
           modelId="epistemic-mock-v1"
           apiKey={null}
           store={store}
+          mockChunkDelayMs={0}
           onStartChallenge={() => atlas.openChallengeForNode(atlas.selectedNode!.id)}
           onOpenSettings={() => {}}
           onClose={atlas.closePrimer}

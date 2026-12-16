@@ -1,10 +1,8 @@
 import { useState } from 'react';
 import {
   AlertCircle,
-  AlertTriangle,
   ArrowRight,
   BookOpen,
-  Lightbulb,
   Loader2,
   Maximize2,
   Minimize2,
@@ -17,7 +15,6 @@ import type { AudienceLevel, ProviderId, SessionContext } from '../schema';
 import { usePrimer, type AtlasPersistenceStore } from '../services/usePrimer';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
 import { RichMessageContent } from './RichMessageContent';
-import { VisualBlockRenderer } from './visuals/VisualBlockRenderer';
 
 const AUDIENCE_BADGE: Record<AudienceLevel, string> = {
   child_elementary: 'Elementary',
@@ -34,6 +31,7 @@ export type PrimerDrawerProps = {
   modelId: string;
   apiKey: string | null;
   store?: AtlasPersistenceStore;
+  mockChunkDelayMs?: number;
   onStartChallenge: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
@@ -47,23 +45,27 @@ export function PrimerDrawer({
   modelId,
   apiKey,
   store,
+  mockChunkDelayMs,
   onStartChallenge,
   onOpenSettings,
   onClose,
 }: PrimerDrawerProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const { primer, isLoading, isFromCache, error, isMissingKeyError, regenerate } = usePrimer({
-    profileId,
-    graphId,
-    sessionContext,
-    providerId,
-    modelId,
-    apiKey,
-    store,
-  });
+  const { primer, streamingBody, isStreaming, isFromCache, error, isMissingKeyError, regenerate } =
+    usePrimer({
+      profileId,
+      graphId,
+      sessionContext,
+      providerId,
+      modelId,
+      apiKey,
+      store,
+      mockChunkDelayMs,
+    });
 
   const providerMeta = PROVIDER_CATALOG[providerId];
+  const visibleMarkdown = primer?.markdownBody ?? streamingBody;
 
   return (
     <aside
@@ -96,15 +98,22 @@ export function PrimerDrawer({
                 <span>{providerMeta.shortLabel}</span>
               </button>
 
-              {isFromCache && !isLoading && (
+              {isFromCache && !isStreaming && (
                 <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                   Cached locally
+                </span>
+              )}
+
+              {isStreaming && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  Streaming...
                 </span>
               )}
             </div>
 
             <h2 className="mt-1.5 truncate text-base font-semibold text-slate-900 dark:text-slate-100">
-              {sessionContext.targetNode.label}
+              {primer?.title ?? sessionContext.targetNode.label}
             </h2>
           </div>
 
@@ -112,12 +121,12 @@ export function PrimerDrawer({
             <button
               type="button"
               onClick={() => void regenerate()}
-              disabled={isLoading}
+              disabled={isStreaming}
               className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label="Regenerate concept primer"
               title="Regenerate primer"
             >
-              <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${isStreaming ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
@@ -146,20 +155,21 @@ export function PrimerDrawer({
       </div>
 
       {/* Body */}
-      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm">
-        {isLoading && (
+      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-[13.5px] leading-relaxed text-slate-700 dark:text-slate-200">
+        {isStreaming && !visibleMarkdown && (
           <div className="flex flex-col items-center justify-center gap-3 py-16 text-center text-slate-500 dark:text-slate-400">
             <Loader2 className="h-7 w-7 animate-spin text-indigo-500" />
             <div className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              Authoring anchored primer &amp; visual figures...
+              Starting primer stream via {providerMeta.label}...
             </div>
             <p className="max-w-xs text-xs">
-              Bridging from your mastered concepts using {providerMeta.label}.
+              Content streams live as tokens arrive (reasoning models may take a few seconds before
+              the first token).
             </p>
           </div>
         )}
 
-        {error && !isLoading && (
+        {error && !isStreaming && (
           <div
             role="alert"
             className="rounded-xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200"
@@ -192,71 +202,8 @@ export function PrimerDrawer({
           </div>
         )}
 
-        {primer && !isLoading && (
-          <>
-            <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              {primer.title}
-            </h3>
-
-            {/* Bridge from Owned Anchor Concepts */}
-            <section className="rounded-xl border border-sky-200/90 bg-sky-50/70 p-3.5 text-xs leading-relaxed text-slate-700 dark:border-sky-500/30 dark:bg-sky-950/30 dark:text-slate-200">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-sky-800 uppercase dark:text-sky-300">
-                <Lightbulb className="h-3.5 w-3.5" />
-                <span>Bridge From What You Know</span>
-              </div>
-              <RichMessageContent content={primer.bridgeFromAnchors} variant="assistant" />
-            </section>
-
-            {/* Interactive Visual Figures */}
-            {primer.visuals.length > 0 && (
-              <div className="space-y-3">
-                {primer.visuals.map((visual, idx) => (
-                  <VisualBlockRenderer key={`${visual.type}-${idx}`} block={visual} />
-                ))}
-              </div>
-            )}
-
-            {/* Structured Concept Sections */}
-            <div className="space-y-4">
-              {primer.sections.map((section, idx) => (
-                <section key={`${section.heading}-${idx}`} className="space-y-1.5">
-                  <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <RichMessageContent content={section.heading} variant="assistant" />
-                  </h4>
-                  <div className="text-[13.5px] leading-relaxed text-slate-700 dark:text-slate-300">
-                    <RichMessageContent content={section.bodyMarkdown} variant="assistant" />
-                  </div>
-                </section>
-              ))}
-            </div>
-
-            {/* Worked Example */}
-            <section className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3.5 dark:border-indigo-500/30 dark:bg-indigo-950/25">
-              <div className="mb-1.5 text-xs font-semibold text-indigo-900 dark:text-indigo-200">
-                Worked Example · {primer.workedExample.title}
-              </div>
-              <div className="text-[13px] leading-relaxed text-slate-700 dark:text-slate-200">
-                <RichMessageContent content={primer.workedExample.contentMarkdown} variant="assistant" />
-              </div>
-            </section>
-
-            {/* Common Pitfall */}
-            <section className="rounded-xl border border-amber-200/90 bg-amber-50/65 p-3.5 text-xs leading-relaxed text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
-              <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
-                <AlertTriangle className="h-3.5 w-3.5" />
-                <span>Common Pitfall</span>
-              </div>
-              <RichMessageContent content={primer.commonPitfall} variant="assistant" />
-            </section>
-
-            {/* Readiness Check Prompt */}
-            <section className="rounded-xl border border-emerald-200/90 bg-emerald-50/65 p-3.5 text-xs leading-relaxed text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-950/25 dark:text-emerald-200">
-              <div className="mb-1 font-semibold text-emerald-800 dark:text-emerald-300">
-                Ready to Test Yourself?
-              </div>
-              <RichMessageContent content={primer.selfCheckPrompt} variant="assistant" />
-            </section>
-          </>
+        {visibleMarkdown && (
+          <RichMessageContent content={visibleMarkdown} variant="assistant" />
         )}
       </div>
 
