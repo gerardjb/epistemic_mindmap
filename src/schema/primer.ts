@@ -94,10 +94,59 @@ export const DiagramVisualBlockSchema = z.object({
 });
 export type DiagramVisualBlock = z.infer<typeof DiagramVisualBlockSchema>;
 
+export const MapRegionSchema = z.enum([
+  'world',
+  'eurasia',
+  'mediterranean',
+  'europe',
+  'asia',
+  'middle_east',
+  'africa',
+  'americas',
+  'custom',
+]);
+export type MapRegion = z.infer<typeof MapRegionSchema>;
+
+export const MapMarkerSchema = z.object({
+  label: z.string().min(1),
+  lon: z.number().min(-180).max(180),
+  lat: z.number().min(-90).max(90),
+  note: z.string().optional(),
+  emphasis: z.enum(['primary', 'secondary']).default('primary'),
+});
+export type MapMarker = z.infer<typeof MapMarkerSchema>;
+
+export const MapRouteSchema = z.object({
+  label: z.string().min(1),
+  coordinates: z
+    .array(z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]))
+    .min(2),
+  dashed: z.boolean().default(false),
+  color: VisualColorSchema.default('amber'),
+});
+export type MapRoute = z.infer<typeof MapRouteSchema>;
+
+export const MapVisualBlockSchema = z.object({
+  type: z.literal('map'),
+  title: z.string().min(1),
+  caption: z.string().optional(),
+  region: MapRegionSchema.default('world'),
+  bounds: z
+    .object({
+      lon: z.tuple([z.number().min(-180).max(180), z.number().min(-180).max(180)]),
+      lat: z.tuple([z.number().min(-90).max(90), z.number().min(-90).max(90)]),
+    })
+    .optional(),
+  markers: z.array(MapMarkerSchema).min(1).max(12),
+  routes: z.array(MapRouteSchema).max(5).default([]),
+});
+export type MapVisualBlock = z.infer<typeof MapVisualBlockSchema>;
+
 export const VisualBlockSchema = z.discriminatedUnion('type', [
   PlotVisualBlockSchema,
   TimelineVisualBlockSchema,
   DiagramVisualBlockSchema,
+  MapVisualBlockSchema,
 ]);
 export type VisualBlock = z.infer<typeof VisualBlockSchema>;
 

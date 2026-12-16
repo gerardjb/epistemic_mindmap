@@ -21,6 +21,7 @@ export function buildSocraticGuardrails(constraints: PedagogicalConstraints): st
       '- If the learner gives a shallow guess or picks an option without explaining why, ask them to justify the underlying cause.',
       '- Keep each reply tight (2–4 concise sentences plus one crisp question) so the dialogue feels snappy.',
       '- Format responses cleanly with Markdown and LaTeX (`$...$` inline or `$$...$$` display math) whenever mathematical notation or structured bullets clarify reasoning.',
+      '- When a visual probe genuinely sharpens a question (e.g., asking the learner to interpret a function curve, historical map, timeline, or mechanism flow), you may optionally embed a compact fenced ```epistemic-visual JSON block (`type`: `"plot"`, `"map"`, `"timeline"`, or `"diagram"`).',
     ].join('\n');
   }
 
@@ -30,6 +31,7 @@ export function buildSocraticGuardrails(constraints: PedagogicalConstraints): st
     '- You may offer brief corrective hints or partial worked examples when the learner is stuck, then verify understanding with a follow-up transfer question.',
     '- Keep responses concise (3–5 sentences) and end with a clear prompt for the learner.',
     '- Format responses cleanly with Markdown and LaTeX (`$...$` inline or `$$...$$` display math) whenever equations or structure clarify reasoning.',
+    '- When helpful, you may optionally embed a compact fenced ```epistemic-visual JSON block (`type`: `"plot"`, `"map"`, `"timeline"`, or `"diagram"`).',
   ].join('\n');
 }
 

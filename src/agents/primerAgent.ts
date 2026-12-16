@@ -44,6 +44,7 @@ export function buildStreamingPrimerSystemPrompt(context: SessionContext): strin
     '- Embed ONE compact interactive figure using a fenced ```epistemic-visual JSON block right after explaining the mechanism:',
     '  * For math, physics, ML, or probability: `{"type":"plot","title":"...","xLabel":"x","yLabel":"y","xDomain":[-5,5],"sliders":[{"name":"a","label":"Parameter a","min":-2,"max":2,"step":0.5,"defaultValue":1}],"series":[{"label":"f(x)","expression":"a * x","style":"line","color":"indigo"}]}` (supported ops: `+ - * / ^ sin cos tan exp log ln sqrt abs tanh sigmoid relu min max pi e`).',
     '  * For history or scientific evolution: `{"type":"timeline","title":"...","events":[{"dateLabel":"...","title":"...","summary":"...","highlight":true}]}`.',
+    '  * For geography, empires, migrations, or trade routes: `{"type":"map","title":"...","region":"eurasia","markers":[{"label":"Samarkand","lon":66.96,"lat":39.65,"note":"Central Asian oasis hub","emphasis":"primary"}],"routes":[{"label":"Overland Route","coordinates":[[108.94,34.26],[66.96,39.65],[44.37,33.31]],"dashed":false,"color":"amber"}]}` (`region`: `"world"|"eurasia"|"mediterranean"|"europe"|"asia"|"middle_east"|"africa"|"americas"|"custom"`).',
     '  * For pipelines, architectures, or cause-effect flows: `{"type":"diagram","title":"...","layout":"horizontal","nodes":[{"id":"a","label":"...","sublabel":"...","emphasis":"anchor"}],"edges":[{"from":"a","to":"b","label":"..."}]}`.',
     '## Worked Example',
     '- One concrete worked example or perturbation check.',
@@ -210,6 +211,51 @@ function buildMockPrimerMarkdown(context: SessionContext): { title: string; mark
       `${targetNode.id} ${targetNode.label}`,
     )
   ) {
+    const mapJson = JSON.stringify({
+      type: 'map',
+      title: 'Silk Road Overland & Maritime Corridors',
+      caption: 'Hover or click any city pin to inspect its role in the relay network (100% offline vector map).',
+      region: 'eurasia',
+      markers: [
+        { label: "Chang'an", lon: 108.94, lat: 34.26, note: 'Eastern Han & Tang imperial capital; silk & paper origin.', emphasis: 'primary' },
+        { label: 'Dunhuang', lon: 94.66, lat: 40.14, note: 'Gateway oasis splitting northern and southern Taklamakan rims.', emphasis: 'secondary' },
+        { label: 'Kashgar', lon: 75.99, lat: 39.47, note: 'Pamir mountain junction linking China, India, and Central Asia.', emphasis: 'secondary' },
+        { label: 'Samarkand', lon: 66.96, lat: 39.65, note: 'Sogdian merchant hub bridging East Asia, Persia, and the steppe.', emphasis: 'primary' },
+        { label: 'Baghdad', lon: 44.37, lat: 33.31, note: 'Abbasid House of Wisdom; major scholarly and commercial nexus.', emphasis: 'primary' },
+        { label: 'Constantinople', lon: 28.98, lat: 41.01, note: 'Byzantine gateway linking Eurasian caravans to Mediterranean ports.', emphasis: 'primary' },
+        { label: 'Venice', lon: 12.32, lat: 45.44, note: 'Mediterranean maritime republic distributing eastern spices and silk.', emphasis: 'secondary' },
+      ],
+      routes: [
+        {
+          label: 'Overland Caravan Route',
+          coordinates: [
+            [108.94, 34.26],
+            [94.66, 40.14],
+            [75.99, 39.47],
+            [66.96, 39.65],
+            [44.37, 33.31],
+            [28.98, 41.01],
+            [12.32, 45.44],
+          ],
+          dashed: false,
+          color: 'amber',
+        },
+        {
+          label: 'Maritime Indian Ocean Branch',
+          coordinates: [
+            [113.26, 23.13],
+            [103.82, 1.35],
+            [76.27, 9.93],
+            [45.03, 12.78],
+            [31.24, 30.04],
+            [12.32, 45.44],
+          ],
+          dashed: true,
+          color: 'sky',
+        },
+      ],
+    });
+
     const timelineJson = JSON.stringify({
       type: 'timeline',
       title: 'Key Inflection Points of Eurasian Overland Exchange',
@@ -241,21 +287,6 @@ function buildMockPrimerMarkdown(context: SessionContext): { title: string; mark
       ],
     });
 
-    const diagramJson = JSON.stringify({
-      type: 'diagram',
-      title: 'Relay Exchange Mechanism',
-      layout: 'horizontal',
-      nodes: [
-        { id: 'east', label: 'East Asia', sublabel: 'Silk, paper, porcelain', emphasis: 'anchor' },
-        { id: 'central', label: 'Oasis Hubs', sublabel: 'Samarkand · Relay credit', emphasis: 'target' },
-        { id: 'west', label: 'Mediterranean', sublabel: 'Glass, silver, wool', emphasis: 'neutral' },
-      ],
-      edges: [
-        { from: 'east', to: 'central', label: 'caravans' },
-        { from: 'central', to: 'west', label: 'maritime & land' },
-      ],
-    });
-
     return {
       title: `Historical Forces Behind ${targetNode.label}`,
       markdownBody: [
@@ -266,11 +297,11 @@ function buildMockPrimerMarkdown(context: SessionContext): { title: string; mark
         `${targetNode.summary} Goods, technologies, and ideas moved through specialized regional hubs rather than end-to-end individual journeys.`,
         '',
         '```epistemic-visual',
-        timelineJson,
+        mapJson,
         '```',
         '',
         '```epistemic-visual',
-        diagramJson,
+        timelineJson,
         '```',
         '',
         '## Worked Example',

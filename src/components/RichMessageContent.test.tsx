@@ -100,4 +100,48 @@ describe('RichMessageContent Markdown + KaTeX rendering', () => {
     const pendingSegments = splitRichSegments(streamingVisual);
     expect(pendingSegments.map((s) => s.kind)).toEqual(['markdown', 'visual_pending']);
   });
+
+  it('renders offline Natural Earth vector MapBlock with markers and routes inside RichMessageContent', async () => {
+    const mapMarkdown = [
+      'Explore the Silk Road corridor:',
+      '```epistemic-visual',
+      JSON.stringify({
+        type: 'map',
+        title: 'Silk Road Corridor',
+        region: 'eurasia',
+        markers: [
+          { label: "Chang'an", lon: 108.94, lat: 34.26, note: 'Eastern hub', emphasis: 'primary' },
+          { label: 'Samarkand', lon: 66.96, lat: 39.65, note: 'Central hub', emphasis: 'primary' },
+        ],
+        routes: [
+          {
+            label: 'Overland',
+            coordinates: [
+              [108.94, 34.26],
+              [66.96, 39.65],
+            ],
+            dashed: false,
+            color: 'amber',
+          },
+        ],
+      }),
+      '```',
+    ].join('\n');
+
+    // Pre-warm lazy MapBlock module in Vitest so React.lazy resolves cleanly inside act()
+    await import('./visuals/MapBlock');
+
+    await act(async () => {
+      root.render(<RichMessageContent content={mapMarkdown} variant="assistant" />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    const svg = container.querySelector('svg[role="img"][aria-label="Silk Road Corridor"]');
+    expect(svg).not.toBeNull();
+    expect(svg?.textContent).toContain("Chang'an");
+    expect(svg?.textContent).toContain('Samarkand');
+    expect(svg?.querySelectorAll('path').length).toBeGreaterThanOrEqual(3);
+  });
 });

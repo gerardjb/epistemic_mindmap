@@ -427,6 +427,7 @@ describe('Streaming Expository Primer Agent', () => {
       providerId: 'mock',
       mockChunkDelayMs: 0,
     });
+    expect(historyPrimer.markdownBody).toContain('"type":"map"');
     expect(historyPrimer.markdownBody).toContain('"type":"timeline"');
   });
 

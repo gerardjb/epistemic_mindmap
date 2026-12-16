@@ -16,6 +16,55 @@ const MULTIPLE_CHOICE_ONLY_PATTERN =
 const CONFUSION_SIGNAL_PATTERN =
   /\b(don'?t know|no idea|not sure|guess|confused|idk|stuck|skip|pass)\b/i;
 
+const VISUAL_PROBE_REQUEST_PATTERN =
+  /\b(transfer edge case|show .* (plot|graph|map|diagram|curve)|visualize|visual probe)\b/i;
+
+function buildMockChallengeVisualFence(context: SessionContext): string {
+  const { id, label } = context.targetNode;
+  if (/(silk|roman|history|egypt|mesopotamia|greece|empire|trade)/i.test(`${id} ${label}`)) {
+    const mapBlock = JSON.stringify({
+      type: 'map',
+      title: `Geographic Transfer Probe: ${label}`,
+      region: 'mediterranean',
+      markers: [
+        { label: 'Rome', lon: 12.49, lat: 41.9, note: 'Imperial urban demand center', emphasis: 'primary' },
+        { label: 'Alexandria', lon: 29.92, lat: 31.2, note: 'Key grain & maritime hub', emphasis: 'primary' },
+        { label: 'Constantinople', lon: 28.98, lat: 41.01, note: 'Bosphorus strait choke point', emphasis: 'secondary' },
+      ],
+      routes: [
+        {
+          label: 'Maritime Supply Line',
+          coordinates: [
+            [29.92, 31.2],
+            [28.98, 41.01],
+            [12.49, 41.9],
+          ],
+          dashed: true,
+          color: 'sky',
+        },
+      ],
+    });
+    return `\n\n\`\`\`epistemic-visual\n${mapBlock}\n\`\`\`\n\n`;
+  }
+
+  const plotBlock = JSON.stringify({
+    type: 'plot',
+    title: `Edge-Case Perturbation Curve: ${label}`,
+    xLabel: 'Input Scale x',
+    yLabel: 'Response f(x)',
+    xDomain: [-5, 5],
+    yDomain: [0, 1.05],
+    sliders: [
+      { name: 'k', label: 'Sensitivity k', min: 0.25, max: 3, step: 0.25, defaultValue: 1.5 },
+    ],
+    series: [
+      { label: 'Response σ(k·x)', expression: '1 / (1 + exp(-k * x))', style: 'line', color: 'indigo' },
+    ],
+    annotations: [],
+  });
+  return `\n\n\`\`\`epistemic-visual\n${plotBlock}\n\`\`\`\n\n`;
+}
+
 function isYouthAudience(context: SessionContext): boolean {
   const level = context.pedagogicalConstraints.audienceLevel;
   return level === 'child_elementary' || level === 'youth_middle_high';
@@ -99,6 +148,11 @@ function buildFollowUpMockTurn(
     return anchor
       ? `Let's shrink the step instead of giving away the answer. Think back to **${anchor.label}**—if you tried to apply that idea directly to **${targetNode.label}**, what specific piece would feel incomplete or break first?`
       : `Let's zoom in on a smaller piece instead of jumping to an answer. Imagine observing a simple everyday example of **${targetNode.label}**—what changes first, and what do you predict follows from that change?`;
+  }
+
+  if (VISUAL_PROBE_REQUEST_PATTERN.test(latestUserText)) {
+    const visualFence = buildMockChallengeVisualFence(context);
+    return `Here is a visual transfer probe for **${targetNode.label}**:${visualFence}Inspect what happens at the extremes of this figure—*why* does the system shift behavior there, and what underlying mechanism explains it?`;
   }
 
   if (sessionMode === 'FRONTIER' && turnIndex < maxTurns) {

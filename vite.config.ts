@@ -13,6 +13,9 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
+          if (id.includes('world-atlas') || id.includes('topojson-client') || id.includes('d3-geo')) {
+            return 'geo-map-vendor';
+          }
           if (id.includes('react-force-graph-2d') || id.includes('force-graph') || id.includes('d3-')) {
             return 'force-graph-vendor';
           }
