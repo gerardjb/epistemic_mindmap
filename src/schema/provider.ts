@@ -21,9 +21,9 @@ export type LiveProviderId = z.infer<typeof LiveProviderIdSchema>;
 export const DEFAULT_PROVIDER_MODELS: Record<ProviderId, string> = {
   mock: 'epistemic-mock-v1',
   google: 'gemini-2.5-flash',
-  openrouter: 'anthropic/claude-3.5-sonnet',
-  openai: 'gpt-4o-mini',
-  anthropic: 'claude-3-5-sonnet-latest',
+  openrouter: 'anthropic/claude-sonnet-4',
+  openai: 'gpt-4.1-mini',
+  anthropic: 'claude-sonnet-4-20250514',
 };
 
 /**

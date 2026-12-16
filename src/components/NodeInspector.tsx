@@ -1,5 +1,5 @@
-import { AlertTriangle, Compass, Layers, RefreshCw, Sparkles, X } from 'lucide-react';
-import type { KnowledgeNode, SessionContext, SessionMode } from '../schema';
+import { AlertTriangle, Compass, History, Layers, RefreshCw, Sparkles, X } from 'lucide-react';
+import type { KnowledgeNode, SessionContext, SessionMode, SessionRecord } from '../schema';
 import type { ComputedNodeMetrics } from '../services/useAtlasState';
 
 const MODE_META: Record<
@@ -34,6 +34,7 @@ export type NodeInspectorProps = {
   node: KnowledgeNode;
   metrics: ComputedNodeMetrics;
   sessionContext: SessionContext;
+  sessionHistory?: SessionRecord[];
   onStartSession: () => void;
   onClose: () => void;
 };
@@ -42,6 +43,7 @@ export function NodeInspector({
   node,
   metrics,
   sessionContext,
+  sessionHistory = [],
   onStartSession,
   onClose,
 }: NodeInspectorProps) {
@@ -201,6 +203,36 @@ export function NodeInspector({
                   className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200"
                 >
                   {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Recent Persisted Session History */}
+        {sessionHistory.length > 0 && (
+          <div>
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+              <History className="h-3.5 w-3.5" />
+              Recent Evidence ({sessionHistory.length})
+            </h3>
+            <ul className="mt-2 space-y-2">
+              {sessionHistory.slice(0, 4).map((record) => (
+                <li
+                  key={record.id}
+                  className="rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      {record.mode} · Quality {record.diff.reasoningQuality}/4
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {new Date(record.completedAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                    {record.diff.evidenceSummary}
+                  </p>
                 </li>
               ))}
             </ul>

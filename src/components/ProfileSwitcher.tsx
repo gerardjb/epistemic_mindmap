@@ -1,4 +1,4 @@
-import { GraduationCap, Users } from 'lucide-react';
+import { GraduationCap, Settings, Users } from 'lucide-react';
 import type { AudienceLevel, ProfileMetadata } from '../schema';
 
 const AUDIENCE_LABEL: Record<AudienceLevel, string> = {
@@ -12,12 +12,14 @@ export type ProfileSwitcherProps = {
   profiles: ProfileMetadata[];
   activeProfileId: string;
   onSelectProfile: (profileId: string) => void;
+  onOpenProfileManager?: () => void;
 };
 
 export function ProfileSwitcher({
   profiles,
   activeProfileId,
   onSelectProfile,
+  onOpenProfileManager,
 }: ProfileSwitcherProps) {
   return (
     <div
@@ -55,6 +57,17 @@ export function ProfileSwitcher({
           </button>
         );
       })}
+      {onOpenProfileManager && (
+        <button
+          type="button"
+          onClick={onOpenProfileManager}
+          className="ml-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          aria-label="Manage local profiles and atlases"
+          title="Manage profiles & atlases"
+        >
+          <Settings className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 }

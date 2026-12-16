@@ -1,28 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Cpu,
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Lock,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import type { LiveProviderId, ProviderId, ProviderSettings } from '../schema';
-import { PROVIDER_LIST } from '../services/useProviderSettings';
+import { PROVIDER_LIST, type DiscoveredModel } from '../services/useProviderSettings';
 
 export type ProviderSettingsModalProps = {
   isOpen: boolean;
   settings: ProviderSettings;
   configuredKeys: Record<LiveProviderId, boolean>;
   socraticStrict: boolean;
+  discoveredModels: DiscoveredModel[];
+  isLoadingModels: boolean;
+  modelDiscoveryError: string | null;
   getApiKey: (provider: ProviderId) => string | null;
   onSelectProvider: (provider: ProviderId) => void;
   onChangeModel: (provider: ProviderId, modelId: string) => void;
   onSaveApiKey: (provider: LiveProviderId, key: string) => void;
   onRemoveApiKey: (provider: LiveProviderId) => void;
+  onRefreshModels: (provider: ProviderId, overrideApiKey?: string | null) => Promise<unknown>;
   onToggleSocraticStrict: (strict: boolean) => void;
   onClose: () => void;
 };
@@ -32,11 +38,15 @@ export function ProviderSettingsModal({
   settings,
   configuredKeys,
   socraticStrict,
+  discoveredModels,
+  isLoadingModels,
+  modelDiscoveryError,
   getApiKey,
   onSelectProvider,
   onChangeModel,
   onSaveApiKey,
   onRemoveApiKey,
+  onRefreshModels,
   onToggleSocraticStrict,
   onClose,
 }: ProviderSettingsModalProps) {
@@ -45,6 +55,7 @@ export function ProviderSettingsModal({
     PROVIDER_LIST.find((entry) => entry.id === activeProvider) ?? PROVIDER_LIST[0]!;
 
   const [modelDraft, setModelDraft] = useState(settings.models[activeProvider]);
+  const [modelFilter, setModelFilter] = useState('');
   const [keyDraft, setKeyDraft] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
@@ -52,10 +63,21 @@ export function ProviderSettingsModal({
   useEffect(() => {
     if (!isOpen) return;
     setModelDraft(settings.models[activeProvider]);
+    setModelFilter('');
     setKeyDraft(activeProvider === 'mock' ? '' : (getApiKey(activeProvider) ?? ''));
     setShowKey(false);
     setSavedBanner(null);
   }, [activeProvider, getApiKey, isOpen, settings.models]);
+
+  const filteredDiscoveredModels = useMemo(() => {
+    const q = modelFilter.trim().toLowerCase();
+    const list = q
+      ? discoveredModels.filter(
+          (m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q),
+        )
+      : discoveredModels;
+    return list.slice(0, 40);
+  }, [discoveredModels, modelFilter]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -194,12 +216,37 @@ export function ProviderSettingsModal({
             </div>
 
             <div>
-              <label
-                htmlFor="provider-model-input"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Model ID
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="provider-model-input"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Model ID
+                </label>
+                {isLiveProvider && (
+                  <button
+                    type="button"
+                    disabled={
+                      isLoadingModels ||
+                      (activeProvider !== 'openrouter' && !keyDraft.trim())
+                    }
+                    onClick={() => void onRefreshModels(activeProvider, keyDraft)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-indigo-400 dark:hover:text-indigo-300"
+                    title={
+                      activeProvider === 'openrouter'
+                        ? 'Fetch latest public OpenRouter model catalog'
+                        : 'Fetch live models available for your API key'
+                    }
+                  >
+                    {isLoadingModels ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3 w-3" />
+                    )}
+                    <span>Refresh Live Models</span>
+                  </button>
+                )}
+              </div>
               <input
                 id="provider-model-input"
                 type="text"
@@ -220,6 +267,47 @@ export function ProviderSettingsModal({
                       {suggested}
                     </button>
                   ))}
+                </div>
+              )}
+
+              {modelDiscoveryError && (
+                <p className="mt-1.5 text-[11px] text-rose-600 dark:text-rose-400">
+                  {modelDiscoveryError}
+                </p>
+              )}
+
+              {isLiveProvider && discoveredModels.length > 0 && (
+                <div className="mt-2.5 space-y-1.5 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      Live Models ({discoveredModels.length})
+                    </span>
+                    <input
+                      type="text"
+                      value={modelFilter}
+                      onChange={(event) => setModelFilter(event.target.value)}
+                      placeholder="Filter models..."
+                      aria-label="Filter live models"
+                      className="w-40 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-800 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                    />
+                  </div>
+                  <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto pt-0.5">
+                    {filteredDiscoveredModels.map((model) => (
+                      <button
+                        key={model.id}
+                        type="button"
+                        onClick={() => setModelDraft(model.id)}
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] transition ${
+                          modelDraft === model.id
+                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-200'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                        }`}
+                        title={model.label}
+                      >
+                        {model.id}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

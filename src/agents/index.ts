@@ -1,4 +1,5 @@
 export * from './provider';
+export * from './models';
 export * from './prompts';
 export * from './reviewAgent';
 export * from './scaffoldAgent';

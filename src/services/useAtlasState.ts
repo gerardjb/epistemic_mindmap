@@ -27,6 +27,7 @@ import {
   type ProviderId,
   type SessionContext,
   type SessionMode,
+  type SessionRecord,
 } from '../schema';
 import {
   downloadCartridgeFile,
@@ -122,6 +123,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const [isChallengeOpen, setIsChallengeOpen] = useState<boolean>(false);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [isExploringTopic, setIsExploringTopic] = useState<boolean>(false);
+  const [selectedNodeSessions, setSelectedNodeSessions] = useState<SessionRecord[]>([]);
   const [statusNotice, setStatusNotice] = useState<AtlasStatusNotice | null>(null);
   const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus>(() => ({
     state: embedder.isSupported ? 'idle' : 'unavailable',
@@ -131,6 +133,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   }));
 
   const activeGraphRef = useRef<KnowledgeGraph>(VALIDATED_CATALOG.cartridges[0]!);
+  const activeProfileRef = useRef<ProfileMetadata>(buildFallbackInitialProfiles()[0]!);
   const activeProfileIdRef = useRef<string>(activeProfileId);
   const embeddingInFlightKeyRef = useRef<string | null>(null);
 
@@ -171,6 +174,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
   const activeProfile = useMemo<ProfileMetadata>(() => {
     const resolved = profiles.find((p) => p.profileId === activeProfileId) ?? profiles[0]!;
+    activeProfileRef.current = resolved;
     activeProfileIdRef.current = resolved.profileId;
     return resolved;
   }, [profiles, activeProfileId]);
@@ -397,6 +401,36 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     });
   }, [activeProfile.audienceLevel, activeProfile.socraticStrict, selectedMetrics, selectedNode]);
 
+  // Load recent persisted session evidence for the currently selected node.
+  useEffect(() => {
+    let cancelled = false;
+    if (!isHydrated || !selectedNodeId) {
+      setSelectedNodeSessions([]);
+      return;
+    }
+
+    void (async () => {
+      try {
+        const records = await store.listSessionsForNode(
+          activeProfile.profileId,
+          activeGraph.id,
+          selectedNodeId,
+        );
+        if (!cancelled) {
+          setSelectedNodeSessions([...records].reverse());
+        }
+      } catch {
+        if (!cancelled) {
+          setSelectedNodeSessions([]);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGraph.id, activeProfile.profileId, isHydrated, selectedNodeId, store]);
+
   const selectProfile = useCallback(
     async (profileId: string) => {
       const targetProfile = profiles.find((p) => p.profileId === profileId);
@@ -456,16 +490,17 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const setSocraticStrict = useCallback(
     async (strict: boolean) => {
       const updatedProfile = ProfileMetadataSchema.parse({
-        ...activeProfile,
+        ...activeProfileRef.current,
         socraticStrict: strict,
         updatedAt: new Date().toISOString(),
       });
+      activeProfileRef.current = updatedProfile;
       setProfiles((prev) =>
         prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
       );
       await store.saveProfile(updatedProfile);
     },
-    [activeProfile, store],
+    [store],
   );
 
   const createProfile = useCallback(
@@ -514,6 +549,115 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     [store],
   );
 
+  const updateActiveProfileAudienceLevel = useCallback(
+    async (audienceLevel: AudienceLevel) => {
+      const updatedProfile = ProfileMetadataSchema.parse({
+        ...activeProfileRef.current,
+        audienceLevel,
+        updatedAt: new Date().toISOString(),
+      });
+      activeProfileRef.current = updatedProfile;
+      setProfiles((prev) =>
+        prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+      );
+      await store.saveProfile(updatedProfile);
+    },
+    [store],
+  );
+
+  const deleteProfile = useCallback(
+    async (profileId: string) => {
+      if (profiles.length <= 1) {
+        setStatusNotice({
+          type: 'error',
+          message: 'Cannot delete the only remaining local profile.',
+        });
+        return;
+      }
+
+      const target = profiles.find((p) => p.profileId === profileId);
+      if (!target) return;
+
+      await store.deleteProfile(profileId);
+      const remaining = profiles.filter((p) => p.profileId !== profileId);
+      setProfiles(remaining);
+
+      if (activeProfile.profileId === profileId) {
+        const nextProfile = remaining[0]!;
+        setActiveProfileId(nextProfile.profileId);
+        activeProfileIdRef.current = nextProfile.profileId;
+        setStoredActiveProfileId(nextProfile.profileId);
+        setSelectedNodeId(null);
+        setIsChallengeOpen(false);
+        const nextGraphs = await store.listGraphsForProfile(nextProfile.profileId);
+        setGraphs(nextGraphs);
+        const nextActive =
+          nextGraphs.find((g) => g.id === nextProfile.activeGraphId) ?? nextGraphs[0]!;
+        setActiveGraphId(nextActive.id);
+      }
+
+      setStatusNotice({
+        type: 'success',
+        message: `Deleted profile "${target.name}" and its local IndexedDB data.`,
+      });
+    },
+    [activeProfile.profileId, profiles, store],
+  );
+
+  const loadStarterCartridgeIntoProfile = useCallback(
+    async (starterId: string) => {
+      const starter = VALIDATED_CATALOG.cartridges.find((c) => c.id === starterId);
+      if (!starter) return;
+
+      const currentProfile = activeProfileRef.current;
+      const existing = graphs.find((g) => g.id === starter.id);
+      const targetGraph = existing ?? structuredClone(starter);
+
+      if (!existing) {
+        await store.saveGraphForProfile(currentProfile.profileId, targetGraph);
+        setGraphs((prev) => [...prev, targetGraph]);
+      }
+
+      setActiveGraphId(targetGraph.id);
+      setSelectedNodeId(null);
+      setIsChallengeOpen(false);
+
+      const updatedProfile = ProfileMetadataSchema.parse({
+        ...activeProfileRef.current,
+        activeGraphId: targetGraph.id,
+        updatedAt: new Date().toISOString(),
+      });
+      activeProfileRef.current = updatedProfile;
+      setProfiles((prev) =>
+        prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+      );
+      await store.saveProfile(updatedProfile);
+    },
+    [graphs, store],
+  );
+
+  const resetActiveGraphToStarter = useCallback(async () => {
+    const starter = VALIDATED_CATALOG.cartridges.find((c) => c.id === activeGraphRef.current.id);
+    if (!starter) {
+      setStatusNotice({
+        type: 'error',
+        message: 'Only built-in starter cartridges can be reset to seed state.',
+      });
+      return;
+    }
+
+    const freshCopy = structuredClone(starter);
+    activeGraphRef.current = freshCopy;
+    setGraphs((prev) => prev.map((g) => (g.id === freshCopy.id ? freshCopy : g)));
+    setSelectedNodeId(null);
+    setIsChallengeOpen(false);
+    await store.saveGraphForProfile(activeProfile.profileId, freshCopy);
+    setStatusNotice({
+      type: 'success',
+      message: `Reset "${freshCopy.title}" back to its starter seed state.`,
+    });
+  }, [activeProfile.profileId, store]);
+
   const applySessionEvaluation = useCallback(
     async (params: {
       diff: CartographerDiff;
@@ -554,6 +698,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         completedAt: now.toISOString(),
       });
       await store.saveSessionRecord(sessionRecord);
+      setSelectedNodeSessions((prev) => [sessionRecord, ...prev]);
 
       return {
         beforeNode,
@@ -703,6 +848,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     selectedNode,
     selectedMetrics,
     selectedSessionContext,
+    selectedNodeSessions,
     socraticStrict: activeProfile.socraticStrict,
     isChallengeOpen,
     isHydrated,
@@ -714,6 +860,10 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     setSocraticStrict,
     selectProfile,
     createProfile,
+    deleteProfile,
+    updateActiveProfileAudienceLevel,
+    loadStarterCartridgeIntoProfile,
+    resetActiveGraphToStarter,
     selectCartridge,
     selectNode: (id: string | null) => {
       setSelectedNodeId(id);

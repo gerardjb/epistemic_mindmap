@@ -15,6 +15,7 @@ import {
   buildSystemPromptForMode,
   createLanguageModel,
   evaluateSessionTranscript,
+  fetchAvailableModels,
   streamTutorTurn,
 } from './index';
 
@@ -212,5 +213,83 @@ describe('Built-in Mock streaming tutor & Cartographer evaluator', () => {
     expect(diff.usedMultipleChoiceOnly).toBe(true);
     expect(diff.demonstratedCausalReasoning).toBe(false);
     expect(diff.reasoningQuality).toBe(2);
+  });
+});
+
+describe('Live provider model discovery (fetchAvailableModels)', () => {
+  it('fetches public OpenRouter models without requiring an API key', async () => {
+    const stubFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4' },
+            { id: 'openai/gpt-4.1-mini', name: 'GPT-4.1 Mini' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+    const models = await fetchAvailableModels({
+      providerId: 'openrouter',
+      apiKey: null,
+      fetchImpl: stubFetch,
+    });
+
+    expect(models.map((m) => m.id)).toEqual(['anthropic/claude-sonnet-4', 'openai/gpt-4.1-mini']);
+  });
+
+  it('filters Google Gemini generateContent models and sends Anthropic browser header', async () => {
+    let seenAnthropicHeader: string | null = null;
+
+    const googleFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-2.5-flash',
+              displayName: 'Gemini 2.5 Flash',
+              supportedGenerationMethods: ['generateContent'],
+            },
+            {
+              name: 'models/text-embedding-004',
+              displayName: 'Embedding',
+              supportedGenerationMethods: ['embedContent'],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const googleModels = await fetchAvailableModels({
+      providerId: 'google',
+      apiKey: 'AIza-key',
+      fetchImpl: googleFetch,
+    });
+    expect(googleModels).toEqual([{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' }]);
+
+    const anthropicFetch: typeof fetch = async (_url, init) => {
+      const headers = init?.headers as Record<string, string> | undefined;
+      seenAnthropicHeader = headers?.['anthropic-dangerous-direct-browser-access'] ?? null;
+      return new Response(
+        JSON.stringify({
+          data: [{ id: 'claude-sonnet-4-20250514', display_name: 'Claude Sonnet 4' }],
+        }),
+        { status: 200 },
+      );
+    };
+
+    const anthropicModels = await fetchAvailableModels({
+      providerId: 'anthropic',
+      apiKey: 'sk-ant-key',
+      fetchImpl: anthropicFetch,
+    });
+    expect(seenAnthropicHeader).toBe('true');
+    expect(anthropicModels).toEqual([
+      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+    ]);
+
+    await expect(
+      fetchAvailableModels({ providerId: 'openai', apiKey: '', fetchImpl: googleFetch }),
+    ).rejects.toThrow(MissingApiKeyError);
   });
 });

@@ -390,4 +390,54 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     const exportedJson = latestAtlas.exportActiveCartridgeJson();
     expect(exportedJson).not.toContain('"embedding"');
   });
+
+  it('creates, updates, switches, and deletes local profiles and tracks selected node session history', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises();
+
+    const initialCount = latestAtlas.profiles.length;
+    const created = await act(async () =>
+      latestAtlas.createProfile({
+        name: 'Emma',
+        audienceLevel: 'child_elementary',
+        starterCartridgeId: 'kids_algebra_world_history',
+      }),
+    );
+    await flushPromises();
+
+    expect(created).not.toBeNull();
+    expect(latestAtlas.profiles.length).toBe(initialCount + 1);
+    expect(latestAtlas.activeProfile.name).toBe('Emma');
+    expect(latestAtlas.activeProfile.audienceLevel).toBe('child_elementary');
+    expect(latestAtlas.activeGraph.id).toBe('kids_algebra_world_history');
+
+    // Update audience register and add the other starter cartridge into Emma's profile
+    await act(async () => {
+      await latestAtlas.updateActiveProfileAudienceLevel('youth_middle_high');
+      await latestAtlas.loadStarterCartridgeIntoProfile('ml_ai_atlas');
+    });
+    await flushPromises();
+    expect(latestAtlas.activeProfile.audienceLevel).toBe('youth_middle_high');
+    expect(latestAtlas.activeGraph.id).toBe('ml_ai_atlas');
+
+    // Delete Emma's profile cleanly and fall back to remaining profile
+    await act(async () => {
+      await latestAtlas.deleteProfile(created!.profileId);
+    });
+    await flushPromises();
+    expect(latestAtlas.profiles.length).toBe(initialCount);
+    expect(latestAtlas.profiles.some((p) => p.profileId === created!.profileId)).toBe(false);
+  });
 });

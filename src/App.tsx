@@ -12,6 +12,7 @@ import { ChallengeDrawer } from './components/ChallengeDrawer';
 import { ExploreTopicBar } from './components/ExploreTopicBar';
 import { KnowledgeCloud } from './components/KnowledgeCloud';
 import { NodeInspector } from './components/NodeInspector';
+import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { applyTheme, getInitialTheme, nextTheme, type Theme } from './services/theme';
@@ -21,12 +22,15 @@ import { useProviderSettings } from './services/useProviderSettings';
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
+    starterCartridges,
     profiles,
     activeProfile,
+    graphs,
     activeGraph,
     nodeMetrics,
     summaryStats,
@@ -34,6 +38,7 @@ export function App() {
     selectedNode,
     selectedMetrics,
     selectedSessionContext,
+    selectedNodeSessions,
     socraticStrict,
     isChallengeOpen,
     isExploringTopic,
@@ -42,6 +47,12 @@ export function App() {
     clearStatusNotice,
     setSocraticStrict,
     selectProfile,
+    createProfile,
+    deleteProfile,
+    updateActiveProfileAudienceLevel,
+    loadStarterCartridgeIntoProfile,
+    resetActiveGraphToStarter,
+    selectCartridge,
     selectNode,
     openChallengeForNode,
     closeChallenge,
@@ -59,11 +70,15 @@ export function App() {
     activeProviderMeta,
     activeModelId,
     hasActiveApiKey,
+    discoveredModels,
+    isLoadingModels,
+    modelDiscoveryError,
     setActiveProvider,
     setModelForProvider,
     saveApiKey,
     removeApiKey,
     getApiKey,
+    refreshAvailableModels,
   } = useProviderSettings();
 
   useEffect(() => {
@@ -116,6 +131,7 @@ export function App() {
           profiles={profiles}
           activeProfileId={activeProfile.profileId}
           onSelectProfile={(profileId) => void selectProfile(profileId)}
+          onOpenProfileManager={() => setIsProfileModalOpen(true)}
         />
 
         <div className="flex items-center gap-1.5">
@@ -228,6 +244,7 @@ export function App() {
             node={selectedNode}
             metrics={selectedMetrics}
             sessionContext={selectedSessionContext}
+            sessionHistory={selectedNodeSessions}
             onStartSession={() => openChallengeForNode(selectedNode.id)}
             onClose={() => selectNode(null)}
           />
@@ -253,13 +270,34 @@ export function App() {
         settings={providerSettings}
         configuredKeys={configuredKeys}
         socraticStrict={socraticStrict}
+        discoveredModels={discoveredModels}
+        isLoadingModels={isLoadingModels}
+        modelDiscoveryError={modelDiscoveryError}
         getApiKey={getApiKey}
         onSelectProvider={setActiveProvider}
         onChangeModel={setModelForProvider}
         onSaveApiKey={saveApiKey}
         onRemoveApiKey={removeApiKey}
+        onRefreshModels={refreshAvailableModels}
         onToggleSocraticStrict={(strict) => void setSocraticStrict(strict)}
         onClose={() => setIsSettingsOpen(false)}
+      />
+
+      <ProfileModal
+        isOpen={isProfileModalOpen}
+        profiles={profiles}
+        activeProfile={activeProfile}
+        profileGraphs={graphs}
+        activeGraph={activeGraph}
+        starterCartridges={starterCartridges}
+        onSelectProfile={(profileId) => void selectProfile(profileId)}
+        onCreateProfile={createProfile}
+        onDeleteProfile={deleteProfile}
+        onUpdateAudienceLevel={updateActiveProfileAudienceLevel}
+        onSelectGraph={selectCartridge}
+        onLoadStarterCartridge={loadStarterCartridgeIntoProfile}
+        onResetActiveGraph={resetActiveGraphToStarter}
+        onClose={() => setIsProfileModalOpen(false)}
       />
     </div>
   );
