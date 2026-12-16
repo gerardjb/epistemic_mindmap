@@ -30,6 +30,22 @@ describe('safe mathExpression parser & evaluator', () => {
     expect(() => evaluateMathExpression('unknownVar + 1', { x: 2 })).toThrow();
   });
 
+  it('blocks Object.prototype lookups, oversized expressions, and deep nesting DoS', () => {
+    expect(() => compileMathExpression('constructor()')).toThrow(/Unsupported math function/);
+    expect(() => compileMathExpression('toString()')).toThrow(/Unsupported math function/);
+    expect(() => evaluateMathExpression('valueOf + 1', { x: 1 })).toThrow(/Unknown variable/);
+    expect(() => evaluateMathExpression('__proto__ + 1', { x: 1 })).toThrow(/Unknown variable/);
+
+    const deeplyNested = `${'('.repeat(40)}x${')'.repeat(40)}`;
+    expect(() => compileMathExpression(deeplyNested)).toThrow(/nesting depth/i);
+
+    const unarySpam = `${'-'.repeat(40)}x`;
+    expect(() => compileMathExpression(unarySpam)).toThrow(/nesting depth/i);
+
+    const tooLong = `x + ${'1 + '.repeat(200)}1`;
+    expect(() => compileMathExpression(tooLong)).toThrow(/maximum length/i);
+  });
+
   it('samples function series over a domain and inserts null gaps at discontinuities', () => {
     const samples = sampleFunctionSeries('1 / x', [-2, 2], {}, 5);
     // x = -2, -1, 0, 1, 2 -> x=0 yields null discontinuity

@@ -87,15 +87,28 @@ export function computeVisitedCenterOfMass(nodes: readonly KnowledgeNode[]): num
     return null;
   }
 
-  const dim = visitedWithEmbeddings[0]!.embedding.length;
+  // Pick the dominant embedding dimension (preferring 384 on ties) so mixed-dimension
+  // imported cartridges degrade gracefully instead of throwing during React render.
+  const dimCounts = new Map<number, number>();
+  for (const node of visitedWithEmbeddings) {
+    const len = node.embedding.length;
+    dimCounts.set(len, (dimCounts.get(len) ?? 0) + 1);
+  }
+  let dim = visitedWithEmbeddings[0]!.embedding.length;
+  let bestCount = -1;
+  for (const [candidateDim, count] of dimCounts.entries()) {
+    if (count > bestCount || (count === bestCount && candidateDim === 384)) {
+      dim = candidateDim;
+      bestCount = count;
+    }
+  }
+
   const centroid = new Array<number>(dim).fill(0);
 
   let totalWeight = 0;
   for (const node of visitedWithEmbeddings) {
     if (node.embedding.length !== dim) {
-      throw new Error(
-        `Inconsistent embedding dimension on node "${node.id}": expected ${dim}, got ${node.embedding.length}`,
-      );
+      continue;
     }
     const weight = Math.max(0.1, node.proficiency.score);
     totalWeight += weight;

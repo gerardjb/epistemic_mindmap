@@ -11,8 +11,11 @@ import {
 import { streamMockText } from './mockAgent';
 import {
   AUDIENCE_REGISTER_GUIDANCE,
+  UNTRUSTED_DATA_SECURITY_RULE,
+  compactVisualFencesForHistory,
   formatAnchorNodesBlock,
   formatTargetNodeBlock,
+  windowChatHistory,
 } from './prompts';
 import { createLanguageModel } from './provider';
 
@@ -59,6 +62,7 @@ export function buildStreamingPrimerSystemPrompt(context: SessionContext): strin
     '- Output directly without preambles or meta-commentary.',
     '- Valid JSON only inside ```epistemic-visual fences (no comments or trailing commas).',
     '- NEVER invent numeric proficiency scores or spatial coordinates.',
+    `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
     '',
     formatTargetNodeBlock(context),
     '',
@@ -553,6 +557,7 @@ export function buildPrimerFollowUpSystemPrompt(
     '- Keep replies focused and scannable (2–5 concise sentences or bullets, plus LaTeX `$...$` / `$$...$$` where helpful).',
     '- Connect back to the learner’s owned anchor concepts when useful.',
     '- NEVER invent numeric proficiency scores or graph coordinates.',
+    `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
     '',
     visualDirective,
     '',
@@ -822,12 +827,13 @@ export async function streamPrimerFollowUp({
   });
 
   const system = buildPrimerFollowUpSystemPrompt(validatedContext, resolvedVisual);
+  const windowedHistory = windowChatHistory(followUpHistory, 12);
   const modelMessages: ModelMessage[] = [
     {
       role: 'assistant',
-      content: primerMarkdown,
+      content: compactVisualFencesForHistory(primerMarkdown),
     },
-    ...followUpHistory.map((msg) => ({
+    ...windowedHistory.map((msg) => ({
       role: msg.role,
       content: msg.content,
     })),

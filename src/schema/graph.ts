@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 export const CURRENT_SCHEMA_VERSION = 1 as const;
+export const MAX_CARTRIDGE_NODES = 1000 as const;
+export const MAX_CARTRIDGE_EDGES = 5000 as const;
 
 export const AudienceLevelSchema = z.enum([
   'child_elementary',
@@ -63,8 +65,8 @@ export const GraphSchema = z
     title: z.string().min(1),
     description: z.string().default(''),
     defaultAudienceLevel: AudienceLevelSchema.default('adult_general'),
-    nodes: z.array(KnowledgeNodeSchema),
-    edges: z.array(KnowledgeEdgeSchema),
+    nodes: z.array(KnowledgeNodeSchema).max(MAX_CARTRIDGE_NODES),
+    edges: z.array(KnowledgeEdgeSchema).max(MAX_CARTRIDGE_EDGES),
     exportedAt: z.iso.datetime().optional(),
   })
   .superRefine((graph, ctx) => {
@@ -85,6 +87,13 @@ export const GraphSchema = z
     for (let i = 0; i < graph.edges.length; i += 1) {
       const edge = graph.edges[i];
       if (!edge) continue;
+      if (edge.source === edge.target) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['edges', i, 'target'],
+          message: `Self-loop edge on node "${edge.source}" is not allowed`,
+        });
+      }
       if (!nodeIds.has(edge.source)) {
         ctx.addIssue({
           code: 'custom',

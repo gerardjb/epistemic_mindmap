@@ -230,6 +230,19 @@ function buildMarkdownComponents(variant: 'assistant' | 'user'): Components {
         {children}
       </a>
     ),
+    // Block remote Markdown image loads (`![](https://...)`) to prevent indirect
+    // prompt-injection beacon exfiltration; all Atlas figures render locally as SVG/KaTeX.
+    img: ({ alt }) => (
+      <span
+        className={`inline-block rounded border px-1.5 py-0.5 text-[11px] italic ${
+          isUser
+            ? 'border-indigo-300/40 text-indigo-100'
+            : 'border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+        }`}
+      >
+        {alt ? `[External image blocked: ${alt}]` : '[External image blocked]'}
+      </span>
+    ),
     hr: () => (
       <hr
         className={`my-3 ${

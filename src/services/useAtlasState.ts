@@ -13,6 +13,7 @@ import {
   computeGraphMetrics,
   computeLinkDistancePx,
   computeRadialTargetRadiusPx,
+  enforceTranscriptMasteryFloor,
   mergeNodeEmbeddingsIntoGraph,
   removeNodeFromGraph,
   type AddBridgePathResult,
@@ -185,6 +186,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     void hydrate();
     return () => {
       cancelled = true;
+      if (embeddingInFlightKeyRef.current === missingEmbeddingKey) {
+        embeddingInFlightKeyRef.current = null;
+      }
     };
   }, [store]);
 
@@ -338,6 +342,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
     return () => {
       cancelled = true;
+      if (embeddingInFlightKeyRef.current === missingEmbeddingKey) {
+        embeddingInFlightKeyRef.current = null;
+      }
     };
   }, [
     activeGraph.id,
@@ -448,6 +455,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
     return () => {
       cancelled = true;
+      if (embeddingInFlightKeyRef.current === missingEmbeddingKey) {
+        embeddingInFlightKeyRef.current = null;
+      }
     };
   }, [activeGraph.id, activeProfile.profileId, isHydrated, selectedNodeId, store]);
 
@@ -463,18 +473,25 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       setStoredActiveProfileId(profileId);
 
       let profileGraphs = await store.listGraphsForProfile(profileId);
+      if (activeProfileIdRef.current !== profileId) {
+        return;
+      }
       if (profileGraphs.length === 0) {
         const starter =
           VALIDATED_CATALOG.cartridges.find((c) => c.id === targetProfile.activeGraphId) ??
           VALIDATED_CATALOG.cartridges[0]!;
         const cloned = structuredClone(starter);
         await store.saveGraphForProfile(profileId, cloned);
+        if (activeProfileIdRef.current !== profileId) {
+          return;
+        }
         profileGraphs = [cloned];
       }
 
       setGraphs(profileGraphs);
       const nextActiveGraph =
         profileGraphs.find((g) => g.id === targetProfile.activeGraphId) ?? profileGraphs[0]!;
+      activeGraphRef.current = nextActiveGraph;
       setActiveGraphId(nextActiveGraph.id);
     },
     [profiles, store],
@@ -666,17 +683,20 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       return;
     }
 
+    const targetProfileId = activeProfileRef.current.profileId;
     const freshCopy = structuredClone(starter);
     activeGraphRef.current = freshCopy;
     setGraphs((prev) => prev.map((g) => (g.id === freshCopy.id ? freshCopy : g)));
     setSelectedNodeId(null);
     setIsChallengeOpen(false);
-    await store.saveGraphForProfile(activeProfile.profileId, freshCopy);
+    setIsPrimerOpen(false);
+    await store.saveGraphForProfile(targetProfileId, freshCopy);
+    await store.deleteGraphArtifacts(targetProfileId, freshCopy.id);
     setStatusNotice({
       type: 'success',
       message: `Reset "${freshCopy.title}" back to its starter seed state.`,
     });
-  }, [activeProfile.profileId, store]);
+  }, [store]);
 
   const applySessionEvaluation = useCallback(
     async (params: {
@@ -687,6 +707,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       acceptedCandidateIds?: readonly string[];
       now?: Date;
     }): Promise<SessionEvaluationOutcome> => {
+      const targetProfileId = activeProfileRef.current.profileId;
       const currentGraph = activeGraphRef.current;
       const beforeNode = currentGraph.nodes.find((n) => n.id === params.diff.targetNodeId);
       if (!beforeNode) {
@@ -694,27 +715,28 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       }
 
       const now = params.now ?? new Date();
-      const updatedGraph = applyCartographerDiffToGraph(currentGraph, params.diff, {
+      const safeDiff = enforceTranscriptMasteryFloor(params.diff, params.messages);
+      const updatedGraph = applyCartographerDiffToGraph(currentGraph, safeDiff, {
         now,
         acceptedCandidateIds: params.acceptedCandidateIds,
       });
 
-      const afterNode = updatedGraph.nodes.find((n) => n.id === params.diff.targetNodeId)!;
+      const afterNode = updatedGraph.nodes.find((n) => n.id === safeDiff.targetNodeId)!;
       activeGraphRef.current = updatedGraph;
 
       setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
 
-      await store.saveGraphForProfile(activeProfile.profileId, updatedGraph);
+      await store.saveGraphForProfile(targetProfileId, updatedGraph);
 
       const sessionRecord = SessionRecordSchema.parse({
         id: `sess_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-        profileId: activeProfile.profileId,
+        profileId: targetProfileId,
         graphId: updatedGraph.id,
-        targetNodeId: params.diff.targetNodeId,
+        targetNodeId: safeDiff.targetNodeId,
         mode: params.mode,
         providerId: params.providerId,
         messages: [...params.messages],
-        diff: params.diff,
+        diff: safeDiff,
         completedAt: now.toISOString(),
       });
       await store.saveSessionRecord(sessionRecord);
@@ -726,7 +748,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         updatedGraph,
       };
     },
-    [activeProfile.profileId, store],
+    [store],
   );
 
   const addProposedCandidatesToGraph = useCallback(
@@ -747,10 +769,12 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       const target = currentGraph.nodes.find((n) => n.id === nodeId);
       if (!target) return currentGraph;
 
+      const targetProfileId = activeProfileRef.current.profileId;
       const updatedGraph = removeNodeFromGraph(currentGraph, nodeId);
       activeGraphRef.current = updatedGraph;
       setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
-      await store.saveGraphForProfile(activeProfileRef.current.profileId, updatedGraph);
+      await store.saveGraphForProfile(targetProfileId, updatedGraph);
+      await store.deleteNodeArtifacts(targetProfileId, updatedGraph.id, nodeId);
 
       setSelectedNodeId((prev) => (prev === nodeId ? null : prev));
       setIsChallengeOpen(false);
@@ -800,12 +824,16 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         return null;
       }
 
+      const targetProfileId = activeProfileRef.current.profileId;
+      const targetGraphId = currentGraph.id;
+      const targetAudienceLevel = activeProfileRef.current.audienceLevel;
+
       setIsSpawningBridge(true);
       try {
         const proposal = await generateBridgeNodes({
           anchorNode,
           targetNode,
-          audienceLevel: activeProfileRef.current.audienceLevel,
+          audienceLevel: targetAudienceLevel,
           existingNodeIds: currentGraph.nodes.map((n) => n.id),
           stepCount: params.stepCount ?? 2,
           providerId: params.providerId,
@@ -828,22 +856,39 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           }
         }
 
-        const result = addBridgePathToGraph(activeGraphRef.current, proposal, embeddingsById);
-        activeGraphRef.current = result.graph;
-        setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
-        await store.saveGraphForProfile(activeProfileRef.current.profileId, result.graph);
+        const isStillActive =
+          activeProfileIdRef.current === targetProfileId &&
+          activeGraphRef.current.id === targetGraphId;
+
+        const baseGraph = isStillActive
+          ? activeGraphRef.current
+          : await store.getGraphForProfile(targetProfileId, targetGraphId);
+        if (!baseGraph) return null;
+
+        const result = addBridgePathToGraph(baseGraph, proposal, embeddingsById);
+        await store.saveGraphForProfile(targetProfileId, result.graph);
+
+        if (
+          activeProfileIdRef.current === targetProfileId &&
+          activeGraphRef.current.id === targetGraphId
+        ) {
+          activeGraphRef.current = result.graph;
+          setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
+        }
 
         const stepNodeIds = result.chainNodeIds.slice(1, -1);
         const stepNodes = stepNodeIds
           .map((id) => result.graph.nodes.find((n) => n.id === id))
           .filter((n): n is KnowledgeNode => Boolean(n));
 
-        setStatusNotice({
-          type: 'success',
-          message: `Spawned ${stepNodes.length} stepping-stone bridge node${
-            stepNodes.length === 1 ? '' : 's'
-          } spanning "${anchorNode.label}" → "${targetNode.label}".`,
-        });
+        if (activeProfileIdRef.current === targetProfileId) {
+          setStatusNotice({
+            type: 'success',
+            message: `Spawned ${stepNodes.length} stepping-stone bridge node${
+              stepNodes.length === 1 ? '' : 's'
+            } spanning "${anchorNode.label}" → "${targetNode.label}".`,
+          });
+        }
 
         return {
           ...result,
@@ -879,6 +924,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       const cleanLabel = rawTopic.trim();
       if (!cleanLabel) return null;
 
+      const targetProfileId = activeProfileRef.current.profileId;
+      const targetGraphId = activeGraphRef.current.id;
+
       setIsExploringTopic(true);
       try {
         let embedding: number[] | undefined;
@@ -895,32 +943,46 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           }
         }
 
-        const result = addFreeformTopicToGraph(activeGraphRef.current, {
+        const isStillActive =
+          activeProfileIdRef.current === targetProfileId &&
+          activeGraphRef.current.id === targetGraphId;
+
+        const baseGraph = isStillActive
+          ? activeGraphRef.current
+          : await store.getGraphForProfile(targetProfileId, targetGraphId);
+        if (!baseGraph) return null;
+
+        const result = addFreeformTopicToGraph(baseGraph, {
           label: cleanLabel,
           embedding,
         });
 
-        activeGraphRef.current = result.graph;
-        setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
-        await store.saveGraphForProfile(activeProfile.profileId, result.graph);
+        await store.saveGraphForProfile(targetProfileId, result.graph);
 
-        setSelectedNodeId(result.nodeId);
-        setIsPrimerOpen(false);
-        setIsChallengeOpen(Boolean(options?.openChallenge));
+        if (
+          activeProfileIdRef.current === targetProfileId &&
+          activeGraphRef.current.id === targetGraphId
+        ) {
+          activeGraphRef.current = result.graph;
+          setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
+          setSelectedNodeId(result.nodeId);
+          setIsPrimerOpen(false);
+          setIsChallengeOpen(Boolean(options?.openChallenge));
 
-        const distanceLabel = result.semanticDistance.toFixed(2);
-        const verb = result.created ? 'Placed' : 'Focused existing node';
-        setStatusNotice({
-          type: 'success',
-          message: `${verb} "${cleanLabel}" on the Atlas → routed to ${result.recommendedMode} mode (semantic distance ${distanceLabel}).`,
-        });
+          const distanceLabel = result.semanticDistance.toFixed(2);
+          const verb = result.created ? 'Placed' : 'Focused existing node';
+          setStatusNotice({
+            type: 'success',
+            message: `${verb} "${cleanLabel}" on the Atlas → routed to ${result.recommendedMode} mode (semantic distance ${distanceLabel}).`,
+          });
+        }
 
         return result;
       } finally {
         setIsExploringTopic(false);
       }
     },
-    [activeProfile.profileId, embedder, store],
+    [embedder, store],
   );
 
   const exportActiveCartridge = useCallback(() => {
@@ -937,22 +999,44 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
   const importCartridgeFromJson = useCallback(
     async (rawJson: string): Promise<KnowledgeGraph> => {
-      const imported = importCartridgeJson(rawJson);
-      await store.saveGraphForProfile(activeProfile.profileId, imported);
+      const targetProfile = activeProfileRef.current;
+      const parsed = importCartridgeJson(rawJson);
 
-      setGraphs((prev) => {
-        const exists = prev.some((g) => g.id === imported.id);
-        return exists ? prev.map((g) => (g.id === imported.id ? imported : g)) : [...prev, imported];
-      });
+      // Prevent silently overwriting an existing graph in this profile on ID collision.
+      const existingGraphs = await store.listGraphsForProfile(targetProfile.profileId);
+      const existingIds = new Set(existingGraphs.map((g) => g.id));
+      let finalId = parsed.id;
+      let disambiguated = false;
+      if (existingIds.has(finalId)) {
+        disambiguated = true;
+        let suffix = 2;
+        while (existingIds.has(`${parsed.id}_import_${suffix}`)) {
+          suffix += 1;
+        }
+        finalId = `${parsed.id}_import_${suffix}`;
+      }
+
+      const imported: KnowledgeGraph = disambiguated ? { ...parsed, id: finalId } : parsed;
+
+      await store.saveGraphForProfile(targetProfile.profileId, imported);
+
+      if (activeProfileIdRef.current !== targetProfile.profileId) {
+        return imported;
+      }
+
+      setGraphs((prev) => [...prev, imported]);
+      activeGraphRef.current = imported;
       setActiveGraphId(imported.id);
       setSelectedNodeId(null);
       setIsChallengeOpen(false);
+      setIsPrimerOpen(false);
 
       const updatedProfile = ProfileMetadataSchema.parse({
-        ...activeProfile,
+        ...activeProfileRef.current,
         activeGraphId: imported.id,
         updatedAt: new Date().toISOString(),
       });
+      activeProfileRef.current = updatedProfile;
       setProfiles((prev) =>
         prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
       );
@@ -960,11 +1044,13 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
       setStatusNotice({
         type: 'success',
-        message: `Imported "${imported.title}" (${imported.nodes.length} nodes) into profile "${activeProfile.name}".`,
+        message: disambiguated
+          ? `Imported "${imported.title}" (${imported.nodes.length} nodes) as a separate copy ("${imported.id}") so existing progress was preserved.`
+          : `Imported "${imported.title}" (${imported.nodes.length} nodes) into profile "${targetProfile.name}".`,
       });
       return imported;
     },
-    [activeProfile, store],
+    [store],
   );
 
   const openChallengeForNode = useCallback((nodeId: string) => {

@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from 'react';
+import { useId, useMemo, useState, type MouseEvent } from 'react';
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { PlotVisualBlock, VisualColor } from '../../schema';
 import { sampleFunctionSeries } from '../../services/usePrimer';
@@ -44,6 +44,7 @@ export type PlotBlockProps = {
 };
 
 export function PlotBlock({ block }: PlotBlockProps) {
+  const clipId = useId();
   const initialSliderValues = useMemo(() => {
     const map: Record<string, number> = {};
     for (const slider of block.sliders) {
@@ -210,7 +211,7 @@ export function PlotBlock({ block }: PlotBlockProps) {
           onMouseLeave={() => setHoverX(null)}
         >
           <defs>
-            <clipPath id={`plot-clip-${block.title.replace(/[^a-z0-9]/gi, '')}`}>
+            <clipPath id={clipId}>
               <rect x={PAD.left} y={PAD.top} width={PLOT_W} height={PLOT_H} />
             </clipPath>
           </defs>
@@ -302,7 +303,7 @@ export function PlotBlock({ block }: PlotBlockProps) {
           />
 
           {/* Data Series */}
-          <g clipPath={`url(#plot-clip-${block.title.replace(/[^a-z0-9]/gi, '')})`}>
+          <g clipPath={`url(#${clipId})`}>
             {sampledSeries.map(({ series, samples }, sIdx) => {
               const stroke = COLOR_STROKE[series.color];
               const fill = COLOR_FILL[series.color];

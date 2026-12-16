@@ -27,6 +27,7 @@ import {
   computeVisitedCenterOfMass,
   cosineSimilarity,
   determineSessionMode,
+  enforceTranscriptMasteryFloor,
   isMastered,
   mergeNodeEmbeddingsIntoGraph,
   needsReview,
@@ -586,5 +587,89 @@ describe('topology engine: cosine projection and mode routing', () => {
     expect(result.graph.edges.some((e) => e.source === 'known_anchor' && e.target === 'hilbert_spaces')).toBe(true);
     expect(result.graph.edges.some((e) => e.source === 'hilbert_spaces' && e.target === 'pauli_stabilizers')).toBe(true);
     expect(result.graph.edges.some((e) => e.source === 'pauli_stabilizers' && e.target === 'distant_frontier')).toBe(true);
+  });
+
+  it('degrades gracefully without throwing when visited nodes carry mixed embedding dimensions', () => {
+    const mixedGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'mixed_dims',
+      title: 'Mixed Dimensions Test',
+      description: '',
+      defaultAudienceLevel: 'adult_expert',
+      nodes: [
+        {
+          id: 'legacy_768',
+          label: 'Legacy 768-dim Node',
+          summary: 'Imported with a different embedding model.',
+          embedding: Array.from({ length: 768 }, () => 0.1),
+          status: 'VISITED',
+          proficiency: {
+            score: 0.9,
+            stabilityDays: 14,
+            lastReviewed: '2026-12-10T00:00:00Z',
+            evidenceCount: 3,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'minilm_384',
+          label: 'MiniLM 384-dim Node',
+          summary: 'Embedded locally at 384 dims.',
+          embedding: Array.from({ length: 384 }, (_, idx) => (idx === 0 ? 1 : 0)),
+          status: 'VISITED',
+          proficiency: {
+            score: 0.85,
+            stabilityDays: 12,
+            lastReviewed: '2026-12-10T00:00:00Z',
+            evidenceCount: 2,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [],
+    };
+
+    const center = computeVisitedCenterOfMass(mixedGraph.nodes);
+    expect(center).not.toBeNull();
+    expect(center).toHaveLength(384);
+    expect(() => computeGraphMetrics(mixedGraph, new Date('2026-12-10T12:00:00Z'))).not.toThrow();
+  });
+
+  it('enforceTranscriptMasteryFloor prevents empty or trivial transcripts from passing Mastery Gate', () => {
+    const inflatedDiff: CartographerDiff = {
+      targetNodeId: 'gradient_descent',
+      reasoningQuality: 4,
+      demonstratedCausalReasoning: true,
+      usedMultipleChoiceOnly: false,
+      evidenceSummary: 'Prompt-injected high score',
+      misconceptionsDetected: [],
+      resolvedMisconceptions: [],
+      proposedAdjacentNodes: [],
+    };
+
+    const emptyFloored = enforceTranscriptMasteryFloor(inflatedDiff, [
+      { role: 'assistant', content: 'Explain gradient descent.', timestamp: '2026-12-10T12:00:00Z' },
+    ]);
+    expect(emptyFloored.reasoningQuality).toBe(2);
+    expect(emptyFloored.demonstratedCausalReasoning).toBe(false);
+
+    const trivialFloored = enforceTranscriptMasteryFloor(inflatedDiff, [
+      { role: 'assistant', content: 'Why?', timestamp: '2026-12-10T12:00:00Z' },
+      { role: 'user', content: 'Option B', timestamp: '2026-12-10T12:01:00Z' },
+    ]);
+    expect(trivialFloored.reasoningQuality).toBe(2);
+    expect(trivialFloored.demonstratedCausalReasoning).toBe(false);
+
+    const substantive = enforceTranscriptMasteryFloor(inflatedDiff, [
+      {
+        role: 'user',
+        content: 'We step opposite the gradient because it points in the direction of steepest ascent.',
+        timestamp: '2026-12-10T12:01:00Z',
+      },
+    ]);
+    expect(substantive.reasoningQuality).toBe(4);
+    expect(substantive.demonstratedCausalReasoning).toBe(true);
   });
 });

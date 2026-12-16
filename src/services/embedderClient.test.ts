@@ -8,7 +8,7 @@ import {
 
 function createStubWorker(
   onRequest: (req: EmbedderWorkerRequest, emit: (res: EmbedderWorkerResponse) => void) => void,
-): WorkerLike & { terminated: boolean } {
+): WorkerLike & { terminated: boolean; triggerError: (msg: string) => void } {
   const messageListeners = new Set<(event: MessageEvent<EmbedderWorkerResponse>) => void>();
   const errorListeners = new Set<(event: ErrorEvent) => void>();
 
@@ -21,6 +21,12 @@ function createStubWorker(
 
   return {
     terminated: false,
+    triggerError(msg: string) {
+      const event = { message: msg } as ErrorEvent;
+      for (const listener of errorListeners) {
+        listener(event);
+      }
+    },
     postMessage(message: EmbedderWorkerRequest) {
       queueMicrotask(() => onRequest(message, emit));
     },
@@ -121,6 +127,56 @@ describe('embedderClient typed Web Worker RPC', () => {
     expect(vector).toEqual([0.5, 0.5, 0.7071]);
 
     await expect(client.embedSingle('FAIL topic')).rejects.toThrow('Offline hub unreachable');
+    client.dispose();
+  });
+
+  it('terminates crashed workers on error and spawns a clean replacement on the next call', async () => {
+    let spawnCount = 0;
+    const workers: Array<ReturnType<typeof createStubWorker>> = [];
+
+    const client = createEmbedderClient({
+      createWorker: () => {
+        spawnCount += 1;
+        const currentSpawn = spawnCount;
+        const stub = createStubWorker((req, emit) => {
+          if (currentSpawn === 1) {
+            stub.triggerError('WASM OOM crash');
+            return;
+          }
+          if (req.type === 'EMBED_SINGLE') {
+            emit({
+              type: 'EMBED_SINGLE_RESULT',
+              requestId: req.requestId,
+              embedding: [0.25, 0.75],
+            });
+          }
+        });
+        workers.push(stub);
+        return stub;
+      },
+    });
+
+    await expect(client.embedSingle('first')).rejects.toThrow('WASM OOM crash');
+    expect(workers[0]?.terminated).toBe(true);
+
+    const recovered = await client.embedSingle('second');
+    expect(spawnCount).toBe(2);
+    expect(recovered).toEqual([0.25, 0.75]);
+
+    client.dispose();
+  });
+
+  it('rejects hung requests after inactivityTimeoutMs and resets the worker', async () => {
+    const hungWorker = createStubWorker(() => {
+      // Intentionally never responds
+    });
+    const client = createEmbedderClient({
+      createWorker: () => hungWorker,
+      inactivityTimeoutMs: 40,
+    });
+
+    await expect(client.embedSingle('stalled')).rejects.toThrow(/timed out/i);
+    expect(hungWorker.terminated).toBe(true);
     client.dispose();
   });
 });

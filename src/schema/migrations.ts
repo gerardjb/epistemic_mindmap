@@ -157,7 +157,15 @@ export function serializeCartridge(
   return JSON.stringify(prepared, null, 2);
 }
 
+export const MAX_CARTRIDGE_JSON_BYTES = 5 * 1024 * 1024; // 5 MiB safety ceiling
+
 export function deserializeCartridge(json: string): KnowledgeGraph {
+  const byteSize = new TextEncoder().encode(json).byteLength;
+  if (byteSize > MAX_CARTRIDGE_JSON_BYTES) {
+    throw new Error(
+      `Cartridge file exceeds the ${Math.round(MAX_CARTRIDGE_JSON_BYTES / (1024 * 1024))} MB safety limit.`,
+    );
+  }
   const parsed: unknown = JSON.parse(json);
   return migrateGraphCartridge(parsed);
 }

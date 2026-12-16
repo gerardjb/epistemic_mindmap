@@ -588,4 +588,76 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.isChallengeOpen).toBe(true);
     expect(container.querySelector('aside[aria-label="Socratic challenge drawer"]')).not.toBeNull();
   });
+
+  it('preserves existing graph on colliding cartridge import and isolates async exploreFreeformTopic across profile switches', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let resolveEmbed: ((vec: number[]) => void) | null = null;
+    const deferredEmbedder: EmbedderClient = {
+      isSupported: true,
+      async warmup() {},
+      async embedBatch() {
+        return {};
+      },
+      embedSingle() {
+        return new Promise<number[]>((resolve) => {
+          resolveEmbed = resolve;
+        });
+      },
+      dispose() {},
+    };
+
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+    function Harness() {
+      latestAtlas = useAtlasState({ store, embedder: deferredEmbedder, autoEmbedMissing: false });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+    await flushPromises(4);
+
+    const adultProfileId = latestAtlas.activeProfile.profileId;
+    const originalGraphId = latestAtlas.activeGraph.id;
+    const kidsProfile = latestAtlas.profiles.find((p) => p.profileId !== adultProfileId)!;
+
+    // 1. Start an async free-form topic exploration on Adult profile, then switch to Kids profile BEFORE embed resolves
+    let explorePromise!: ReturnType<typeof latestAtlas.exploreFreeformTopic>;
+    await act(async () => {
+      explorePromise = latestAtlas.exploreFreeformTopic('Category Theory');
+    });
+
+    await act(async () => {
+      await latestAtlas.selectProfile(kidsProfile.profileId);
+    });
+    await flushPromises(3);
+    expect(latestAtlas.activeProfile.profileId).toBe(kidsProfile.profileId);
+
+    // Resolve the delayed embedding now that Kids profile is active
+    await act(async () => {
+      resolveEmbed?.([0.1, 0.2, 0.3]);
+      await explorePromise;
+    });
+    await flushPromises(3);
+
+    // Adult's original graph got "Category Theory", while Kids' active graph remained untouched
+    const adultGraphAfter = await store.getGraphForProfile(adultProfileId, originalGraphId);
+    expect(adultGraphAfter?.nodes.some((n) => n.label === 'Category Theory')).toBe(true);
+    expect(latestAtlas.activeGraph.nodes.some((n) => n.label === 'Category Theory')).toBe(false);
+
+    // 2. Re-importing a cartridge with the same id as an existing graph in Kids profile must NOT clobber existing progress
+    const kidsOriginalId = latestAtlas.activeGraph.id;
+    const exportedJson = latestAtlas.exportActiveCartridgeJson();
+    let imported!: Awaited<ReturnType<typeof latestAtlas.importCartridgeFromJson>>;
+    await act(async () => {
+      imported = await latestAtlas.importCartridgeFromJson(exportedJson);
+    });
+    await flushPromises(3);
+
+    expect(imported.id).not.toBe(kidsOriginalId);
+    expect(imported.id).toContain(`${kidsOriginalId}_import_`);
+    const kidsGraphs = await store.listGraphsForProfile(kidsProfile.profileId);
+    expect(kidsGraphs.some((g) => g.id === kidsOriginalId)).toBe(true);
+    expect(kidsGraphs.some((g) => g.id === imported.id)).toBe(true);
+  });
 });

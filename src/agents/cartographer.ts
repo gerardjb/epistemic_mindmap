@@ -8,6 +8,11 @@ import {
   type SessionContext,
 } from '../schema';
 import { evaluateMockTranscript } from './mockAgent';
+import {
+  UNTRUSTED_DATA_SECURITY_RULE,
+  sanitizeTagBoundary,
+  windowChatHistory,
+} from './prompts';
 import { createLanguageModel } from './provider';
 
 export function buildCartographerSystemPrompt(
@@ -30,15 +35,20 @@ export function buildCartographerSystemPrompt(
     '- Set usedMultipleChoiceOnly = true if the learner only selected options without justifying them in free text.',
     '- Record specific misconceptionsDetected and any previously flagged misconceptions that were resolvedMisconceptions.',
     '- Propose 0 to 2 high-value adjacent candidate nodes in proposedAdjacentNodes with snake_case IDs that DO NOT collide with existing node IDs.',
+    `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
     '',
     `Audience level: ${context.pedagogicalConstraints.audienceLevel}`,
     `Session mode: ${context.sessionMode}`,
-    `Target concept: ${context.targetNode.label} (${context.targetNode.id}) — ${context.targetNode.summary}`,
+    '<untrusted_concept_data>',
+    `Target concept: ${sanitizeTagBoundary(context.targetNode.label, 'untrusted_concept_data')} (${sanitizeTagBoundary(context.targetNode.id, 'untrusted_concept_data')}) — ${sanitizeTagBoundary(context.targetNode.summary, 'untrusted_concept_data')}`,
     `Existing misconceptions on target node: ${
       context.targetNode.existingMisconceptions.length > 0
-        ? context.targetNode.existingMisconceptions.join('; ')
+        ? context.targetNode.existingMisconceptions
+            .map((m) => sanitizeTagBoundary(m, 'untrusted_concept_data'))
+            .join('; ')
         : 'None'
     }`,
+    '</untrusted_concept_data>',
     `Existing node IDs in graph (do not duplicate in proposedAdjacentNodes): ${existingNodeIds.join(', ') || 'None'}`,
   ].join('\n');
 }
@@ -67,11 +77,16 @@ const RAW_JSON_SCHEMA_INSTRUCTIONS = [
 
 function formatTranscriptForCartographer(messages: readonly ChatMessage[]): string {
   if (messages.length === 0) {
-    return '(Empty transcript)';
+    return '<learner_transcript>\n(Empty transcript)\n</learner_transcript>';
   }
-  return messages
-    .map((msg, idx) => `[Turn ${idx + 1} | ${msg.role.toUpperCase()}]: ${msg.content}`)
+  const windowed = windowChatHistory(messages, 30);
+  const body = windowed
+    .map(
+      (msg, idx) =>
+        `[Turn ${idx + 1} | ${msg.role.toUpperCase()}]: ${sanitizeTagBoundary(msg.content, 'learner_transcript')}`,
+    )
     .join('\n\n');
+  return `<learner_transcript>\n${body}\n</learner_transcript>`;
 }
 
 function extractBalancedJsonObject(raw: string): string {

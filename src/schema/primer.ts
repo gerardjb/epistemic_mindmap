@@ -24,7 +24,7 @@ export const PlotSeriesSchema = z
   .object({
     label: z.string().min(1),
     expression: z.string().min(1).optional(),
-    points: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(1).optional(),
+    points: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(1).max(500).optional(),
     style: z.enum(['line', 'scatter', 'area']).default('line'),
     color: VisualColorSchema.default('indigo'),
   })
@@ -91,7 +91,7 @@ export const DiagramVisualBlockSchema = z.object({
   caption: z.string().optional(),
   layout: z.enum(['horizontal', 'vertical', 'cycle']).default('horizontal'),
   nodes: z.array(DiagramNodeSchema).min(2).max(8),
-  edges: z.array(DiagramEdgeSchema).default([]),
+  edges: z.array(DiagramEdgeSchema).max(24).default([]),
 });
 export type DiagramVisualBlock = z.infer<typeof DiagramVisualBlockSchema>;
 
@@ -121,7 +121,8 @@ export const MapRouteSchema = z.object({
   label: z.string().min(1),
   coordinates: z
     .array(z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]))
-    .min(2),
+    .min(2)
+    .max(200),
   dashed: z.boolean().default(false),
   color: VisualColorSchema.default('amber'),
 });
@@ -277,7 +278,7 @@ function normalizeVisualCandidate(raw: Record<string, unknown>): Record<string, 
         const label = String(item.label ?? item.name ?? `Route ${idx + 1}`).trim() || `Route ${idx + 1}`;
         return {
           label,
-          coordinates,
+          coordinates: coordinates.slice(0, 200),
           dashed: Boolean(item.dashed),
           color: normalizeColor(item.color, 'amber'),
         };
@@ -374,7 +375,7 @@ function normalizeVisualCandidate(raw: Record<string, unknown>): Record<string, 
         return {
           label: String(item.label ?? item.name ?? `Series ${idx + 1}`).trim() || `Series ${idx + 1}`,
           ...(expression ? { expression } : {}),
-          ...(points.length > 0 ? { points } : {}),
+          ...(points.length > 0 ? { points: points.slice(0, 500) } : {}),
           style,
           color: normalizeColor(item.color, idx === 0 ? 'indigo' : idx === 1 ? 'emerald' : 'amber'),
         };
@@ -450,7 +451,8 @@ function normalizeVisualCandidate(raw: Record<string, unknown>): Record<string, 
           typeof item.label === 'string' && item.label.trim() ? item.label.trim() : undefined;
         return { from, to, ...(label ? { label } : {}) };
       })
-      .filter((e): e is NonNullable<typeof e> => Boolean(e));
+      .filter((e): e is NonNullable<typeof e> => Boolean(e))
+      .slice(0, 24);
 
     return {
       type: 'diagram',

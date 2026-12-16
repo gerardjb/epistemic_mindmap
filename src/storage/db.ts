@@ -75,6 +75,8 @@ export type AtlasPersistenceStore = {
   ): Promise<NodePrimer | undefined>;
   savePrimerForNode(profileId: string, graphId: string, primer: NodePrimer): Promise<NodePrimer>;
   deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void>;
+  deleteNodeArtifacts(profileId: string, graphId: string, nodeId: string): Promise<void>;
+  deleteGraphArtifacts(profileId: string, graphId: string): Promise<void>;
   ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]): Promise<{
     profiles: ProfileMetadata[];
     activeProfile: ProfileMetadata;
@@ -236,7 +238,15 @@ class DexieAtlasStore implements AtlasPersistenceStore {
   }
 
   async deleteGraphForProfile(profileId: string, graphId: string): Promise<void> {
-    await this.db.graphs.delete([profileId, graphId]);
+    await this.db.transaction(
+      'rw',
+      [this.db.graphs, this.db.sessions, this.db.primers],
+      async () => {
+        await this.db.graphs.delete([profileId, graphId]);
+        await this.db.sessions.where('[profileId+graphId]').equals([profileId, graphId]).delete();
+        await this.db.primers.where('[profileId+graphId]').equals([profileId, graphId]).delete();
+      },
+    );
   }
 
   async saveSessionRecord(record: SessionRecord): Promise<SessionRecord> {
@@ -287,6 +297,24 @@ class DexieAtlasStore implements AtlasPersistenceStore {
 
   async deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void> {
     await this.db.primers.delete([profileId, graphId, nodeId]);
+  }
+
+  async deleteNodeArtifacts(profileId: string, graphId: string, nodeId: string): Promise<void> {
+    await this.db.transaction('rw', [this.db.sessions, this.db.primers], async () => {
+      await this.db.primers.delete([profileId, graphId, nodeId]);
+      await this.db.sessions
+        .where('[profileId+graphId]')
+        .equals([profileId, graphId])
+        .filter((row) => row.targetNodeId === nodeId)
+        .delete();
+    });
+  }
+
+  async deleteGraphArtifacts(profileId: string, graphId: string): Promise<void> {
+    await this.db.transaction('rw', [this.db.sessions, this.db.primers], async () => {
+      await this.db.sessions.where('[profileId+graphId]').equals([profileId, graphId]).delete();
+      await this.db.primers.where('[profileId+graphId]').equals([profileId, graphId]).delete();
+    });
   }
 
   ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]) {
@@ -386,6 +414,7 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
 
   async deleteGraphForProfile(profileId: string, graphId: string): Promise<void> {
     this.graphs.delete(this.graphKey(profileId, graphId));
+    await this.deleteGraphArtifacts(profileId, graphId);
   }
 
   async saveSessionRecord(record: SessionRecord): Promise<SessionRecord> {
@@ -434,6 +463,32 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
 
   async deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void> {
     this.primers.delete(this.primerKey(profileId, graphId, nodeId));
+  }
+
+  async deleteNodeArtifacts(profileId: string, graphId: string, nodeId: string): Promise<void> {
+    this.primers.delete(this.primerKey(profileId, graphId, nodeId));
+    for (const [id, session] of this.sessions.entries()) {
+      if (
+        session.profileId === profileId &&
+        session.graphId === graphId &&
+        session.targetNodeId === nodeId
+      ) {
+        this.sessions.delete(id);
+      }
+    }
+  }
+
+  async deleteGraphArtifacts(profileId: string, graphId: string): Promise<void> {
+    for (const [id, session] of this.sessions.entries()) {
+      if (session.profileId === profileId && session.graphId === graphId) {
+        this.sessions.delete(id);
+      }
+    }
+    for (const [key, record] of this.primers.entries()) {
+      if (record.profileId === profileId && record.graphId === graphId) {
+        this.primers.delete(key);
+      }
+    }
   }
 
   ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]) {

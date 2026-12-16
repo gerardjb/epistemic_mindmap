@@ -7,7 +7,11 @@ import {
   type KnowledgeNode,
   type ProviderId,
 } from '../schema';
-import { AUDIENCE_REGISTER_GUIDANCE } from './prompts';
+import {
+  AUDIENCE_REGISTER_GUIDANCE,
+  UNTRUSTED_DATA_SECURITY_RULE,
+  sanitizeTagBoundary,
+} from './prompts';
 import { createLanguageModel } from './provider';
 
 export type GenerateBridgeNodesOptions = {
@@ -185,9 +189,12 @@ function buildBridgeSystemPrompt(options: GenerateBridgeNodesOptions): string {
     '- Each step should be a genuine, self-contained teachable concept (NOT a vague placeholder) whose summary clearly explains the mechanism.',
     '- Use snake_case IDs that DO NOT collide with existing node IDs.',
     '- Never invent numeric proficiency scores or spatial coordinates.',
+    `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
     '',
-    `Mastered Anchor Concept: ${options.anchorNode.label} (${options.anchorNode.id}) — ${options.anchorNode.summary}`,
-    `Distant Frontier Target: ${options.targetNode.label} (${options.targetNode.id}) — ${options.targetNode.summary}`,
+    '<untrusted_concept_data>',
+    `Mastered Anchor Concept: ${sanitizeTagBoundary(options.anchorNode.label, 'untrusted_concept_data')} (${sanitizeTagBoundary(options.anchorNode.id, 'untrusted_concept_data')}) — ${sanitizeTagBoundary(options.anchorNode.summary, 'untrusted_concept_data')}`,
+    `Distant Frontier Target: ${sanitizeTagBoundary(options.targetNode.label, 'untrusted_concept_data')} (${sanitizeTagBoundary(options.targetNode.id, 'untrusted_concept_data')}) — ${sanitizeTagBoundary(options.targetNode.summary, 'untrusted_concept_data')}`,
+    '</untrusted_concept_data>',
     `Existing node IDs to avoid: ${(options.existingNodeIds ?? []).join(', ') || 'None'}`,
   ].join('\n');
 }

@@ -52,7 +52,10 @@ type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (reason?: unknown) => void;
   onProgress?: (event: EmbedderProgressEvent) => void;
+  timerId?: ReturnType<typeof setTimeout>;
 };
+
+const DEFAULT_INACTIVITY_TIMEOUT_MS = 45_000;
 
 let requestCounter = 0;
 
@@ -73,7 +76,9 @@ function createBrowserEmbedderWorker(): WorkerLike {
  */
 export function createEmbedderClient(options?: {
   createWorker?: () => WorkerLike;
+  inactivityTimeoutMs?: number;
 }): EmbedderClient {
+  const inactivityTimeoutMs = options?.inactivityTimeoutMs ?? DEFAULT_INACTIVITY_TIMEOUT_MS;
   const canCreateWorker =
     typeof options?.createWorker === 'function' || typeof Worker !== 'undefined';
 
@@ -96,6 +101,47 @@ export function createEmbedderClient(options?: {
   let worker: WorkerLike | null = null;
   const pending = new Map<string, PendingRequest>();
 
+  const clearTimer = (entry: PendingRequest) => {
+    if (entry.timerId !== undefined) {
+      clearTimeout(entry.timerId);
+      entry.timerId = undefined;
+    }
+  };
+
+  const resetWorker = () => {
+    if (worker) {
+      worker.removeEventListener('message', handleMessage);
+      worker.removeEventListener('error', handleError);
+      try {
+        worker.terminate();
+      } catch {
+        // Ignore terminate errors on already-dead workers
+      }
+      worker = null;
+    }
+  };
+
+  const armTimeout = (requestId: string, entry: PendingRequest) => {
+    clearTimer(entry);
+    if (inactivityTimeoutMs <= 0) return;
+    entry.timerId = setTimeout(() => {
+      const active = pending.get(requestId);
+      if (!active) return;
+      pending.delete(requestId);
+      clearTimer(active);
+      // Reset the worker if no other requests are actively running or if it appears hung
+      resetWorker();
+      for (const [otherId, otherEntry] of pending.entries()) {
+        pending.delete(otherId);
+        clearTimer(otherEntry);
+        otherEntry.reject(
+          new Error(`Embedding Web Worker timed out after ${inactivityTimeoutMs}ms.`),
+        );
+      }
+      active.reject(new Error(`Embedding Web Worker timed out after ${inactivityTimeoutMs}ms.`));
+    }, inactivityTimeoutMs);
+  };
+
   const handleMessage = (event: MessageEvent<EmbedderWorkerResponse> | ErrorEvent) => {
     if (!('data' in event)) return;
     const msg = event.data;
@@ -105,6 +151,7 @@ export function createEmbedderClient(options?: {
     if (!entry) return;
 
     if (msg.type === 'PROGRESS') {
+      armTimeout(msg.requestId, entry);
       entry.onProgress?.({
         stage: msg.stage,
         progress: msg.progress,
@@ -116,6 +163,7 @@ export function createEmbedderClient(options?: {
     }
 
     pending.delete(msg.requestId);
+    clearTimer(entry);
 
     if (msg.type === 'ERROR') {
       entry.reject(new Error(msg.message));
@@ -143,8 +191,12 @@ export function createEmbedderClient(options?: {
         ? event.message
         : 'Embedding Web Worker encountered an unexpected error.';
 
+    // Terminate and clear the crashed worker so the next request spawns a clean instance.
+    resetWorker();
+
     for (const [id, entry] of pending.entries()) {
       pending.delete(id);
+      clearTimer(entry);
       entry.reject(new Error(message));
     }
   };
@@ -165,12 +217,21 @@ export function createEmbedderClient(options?: {
     const instance = ensureWorker();
     const requestId = nextRequestId();
     return new Promise<TResult>((resolve, reject) => {
-      pending.set(requestId, {
+      const entry: PendingRequest = {
         resolve: resolve as (value: unknown) => void,
         reject,
         onProgress,
-      });
-      instance.postMessage(buildRequest(requestId));
+      };
+      pending.set(requestId, entry);
+      armTimeout(requestId, entry);
+      try {
+        instance.postMessage(buildRequest(requestId));
+      } catch (err) {
+        pending.delete(requestId);
+        clearTimer(entry);
+        resetWorker();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   };
 
@@ -195,14 +256,10 @@ export function createEmbedderClient(options?: {
       );
     },
     dispose() {
-      if (worker) {
-        worker.removeEventListener('message', handleMessage);
-        worker.removeEventListener('error', handleError);
-        worker.terminate();
-        worker = null;
-      }
+      resetWorker();
       for (const [id, entry] of pending.entries()) {
         pending.delete(id);
+        clearTimer(entry);
         entry.reject(new Error('Embedder client disposed.'));
       }
     },

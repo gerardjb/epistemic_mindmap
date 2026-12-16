@@ -12,6 +12,9 @@ type Token =
   | { type: 'rparen' }
   | { type: 'comma' };
 
+export const MAX_MATH_EXPRESSION_LENGTH = 512;
+export const MAX_MATH_AST_DEPTH = 32;
+
 const CONSTANTS: Record<string, number> = {
   pi: Math.PI,
   PI: Math.PI,
@@ -145,7 +148,7 @@ function tokenizeMathExpression(raw: string): Token[] {
       const prevEndsValue =
         prev.type === 'number' ||
         prev.type === 'rparen' ||
-        (prev.type === 'ident' && !(prev.name in FUNCTIONS));
+        (prev.type === 'ident' && !Object.hasOwn(FUNCTIONS, prev.name));
       const currStartsValue =
         curr.type === 'number' || curr.type === 'ident' || curr.type === 'lparen';
 
@@ -176,6 +179,17 @@ type AstNode =
 
 function parseTokensToAst(tokens: readonly Token[]): AstNode {
   let pos = 0;
+  let depth = 0;
+
+  const enterDepth = () => {
+    depth += 1;
+    if (depth > MAX_MATH_AST_DEPTH) {
+      throw new Error(`Mathematical expression exceeds maximum nesting depth (${MAX_MATH_AST_DEPTH})`);
+    }
+  };
+  const leaveDepth = () => {
+    depth -= 1;
+  };
 
   const peek = (): Token | undefined => tokens[pos];
   const consume = (): Token | undefined => {
@@ -220,8 +234,13 @@ function parseTokensToAst(tokens: readonly Token[]): AstNode {
     const t = peek();
     if (t?.type === 'op' && (t.op === '+' || t.op === '-')) {
       consume();
-      const arg = parseUnary();
-      return { kind: 'unary', op: t.op, arg };
+      enterDepth();
+      try {
+        const arg = parseUnary();
+        return { kind: 'unary', op: t.op, arg };
+      } finally {
+        leaveDepth();
+      }
     }
     return parsePower();
   };
@@ -231,9 +250,14 @@ function parseTokensToAst(tokens: readonly Token[]): AstNode {
     const t = peek();
     if (t?.type === 'op' && t.op === '^') {
       consume();
-      // Right-associative exponentiation (e.g., 2^3^2 = 2^(3^2), and -x^2 handled in parseUnary)
-      const exponent = parseUnary();
-      return { kind: 'binary', op: '^', left: base, right: exponent };
+      enterDepth();
+      try {
+        // Right-associative exponentiation (e.g., 2^3^2 = 2^(3^2), and -x^2 handled in parseUnary)
+        const exponent = parseUnary();
+        return { kind: 'binary', op: '^', left: base, right: exponent };
+      } finally {
+        leaveDepth();
+      }
     }
     return base;
   };
@@ -252,35 +276,45 @@ function parseTokensToAst(tokens: readonly Token[]): AstNode {
     if (t.type === 'ident') {
       consume();
       if (peek()?.type === 'lparen') {
-        if (!(t.name in FUNCTIONS)) {
+        if (!Object.hasOwn(FUNCTIONS, t.name)) {
           throw new Error(`Unsupported math function "${t.name}"`);
         }
         consume(); // '('
-        const args: AstNode[] = [];
-        if (peek()?.type !== 'rparen') {
-          args.push(parseExpression());
-          while (peek()?.type === 'comma') {
-            consume();
+        enterDepth();
+        try {
+          const args: AstNode[] = [];
+          if (peek()?.type !== 'rparen') {
             args.push(parseExpression());
+            while (peek()?.type === 'comma') {
+              consume();
+              args.push(parseExpression());
+            }
           }
+          if (peek()?.type !== 'rparen') {
+            throw new Error(`Missing closing parenthesis for "${t.name}(...)"`);
+          }
+          consume(); // ')'
+          return { kind: 'call', fnName: t.name, args };
+        } finally {
+          leaveDepth();
         }
-        if (peek()?.type !== 'rparen') {
-          throw new Error(`Missing closing parenthesis for "${t.name}(...)"`);
-        }
-        consume(); // ')'
-        return { kind: 'call', fnName: t.name, args };
       }
       return { kind: 'var', name: t.name };
     }
 
     if (t.type === 'lparen') {
       consume();
-      const inner = parseExpression();
-      if (peek()?.type !== 'rparen') {
-        throw new Error('Missing closing parenthesis ")"');
+      enterDepth();
+      try {
+        const inner = parseExpression();
+        if (peek()?.type !== 'rparen') {
+          throw new Error('Missing closing parenthesis ")"');
+        }
+        consume();
+        return inner;
+      } finally {
+        leaveDepth();
       }
-      consume();
-      return inner;
     }
 
     throw new Error('Unexpected token in mathematical expression');
@@ -298,8 +332,8 @@ function evalAst(node: AstNode, variables: Readonly<Record<string, number>>): nu
     case 'num':
       return node.value;
     case 'var': {
-      if (node.name in variables) return variables[node.name]!;
-      if (node.name in CONSTANTS) return CONSTANTS[node.name]!;
+      if (Object.hasOwn(variables, node.name)) return variables[node.name]!;
+      if (Object.hasOwn(CONSTANTS, node.name)) return CONSTANTS[node.name]!;
       throw new Error(`Unknown variable "${node.name}"`);
     }
     case 'unary': {
@@ -323,7 +357,7 @@ function evalAst(node: AstNode, variables: Readonly<Record<string, number>>): nu
       }
     }
     case 'call': {
-      const fn = FUNCTIONS[node.fnName];
+      const fn = Object.hasOwn(FUNCTIONS, node.fnName) ? FUNCTIONS[node.fnName] : undefined;
       if (!fn) {
         throw new Error(`Unsupported function "${node.fnName}"`);
       }
@@ -342,6 +376,9 @@ export function compileMathExpression(expression: string): CompiledMathExpressio
   const trimmed = expression.trim();
   if (!trimmed) {
     throw new Error('Math expression must not be empty');
+  }
+  if (trimmed.length > MAX_MATH_EXPRESSION_LENGTH) {
+    throw new Error(`Math expression exceeds maximum length (${MAX_MATH_EXPRESSION_LENGTH})`);
   }
   // Strip leading `y =` or `f(x) =` if an LLM emits an equation prefix
   const cleaned = trimmed.replace(/^(?:y|f\s*\(\s*x\s*\))\s*=\s*/i, '');

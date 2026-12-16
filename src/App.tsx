@@ -16,6 +16,7 @@ import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
+import { MAX_CARTRIDGE_JSON_BYTES } from './schema';
 import { applyTheme, getInitialTheme, nextTheme, type Theme } from './services/theme';
 import { useAtlasState } from './services/useAtlasState';
 import { useProviderSettings } from './services/useProviderSettings';
@@ -108,6 +109,14 @@ export function App() {
     if (!file) return;
 
     setImportError(null);
+    if (file.size > MAX_CARTRIDGE_JSON_BYTES) {
+      setImportError(
+        `Cartridge import failed: file exceeds the ${Math.round(
+          MAX_CARTRIDGE_JSON_BYTES / (1024 * 1024),
+        )} MB safety limit.`,
+      );
+      return;
+    }
     try {
       const text = await file.text();
       await importCartridgeFromJson(text);

@@ -7,6 +7,7 @@ import {
 } from '../schema';
 import { buildFrontierSystemPrompt } from './frontierAgent';
 import { generateMockTutorResponse, streamMockText } from './mockAgent';
+import { windowChatHistory } from './prompts';
 import { createLanguageModel } from './provider';
 import { buildReviewSystemPrompt } from './reviewAgent';
 import { buildScaffoldSystemPrompt } from './scaffoldAgent';
@@ -67,15 +68,16 @@ export async function streamTutorTurn({
     apiKey,
   });
 
+  const windowedMessages = windowChatHistory(messages, 20);
   const modelMessages: ModelMessage[] =
-    messages.length === 0
+    windowedMessages.length === 0
       ? [
           {
             role: 'user',
             content: `Begin the ${validatedContext.sessionMode} Socratic session for "${validatedContext.targetNode.label}". Ask your opening challenge question now.`,
           },
         ]
-      : messages.map((msg) => ({
+      : windowedMessages.map((msg) => ({
           role: msg.role,
           content: msg.content,
         }));

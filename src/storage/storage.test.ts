@@ -170,6 +170,53 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
     expect(await store.getProfile(p2!.profileId)).toBeDefined();
     expect((await store.listGraphsForProfile(p2!.profileId)).length).toBeGreaterThan(0);
   });
+
+  it('cleans up orphaned primers and sessions on node and graph artifact deletion', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    const seeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
+    const profile = seeded.profiles[0]!;
+    const graphId = profile.activeGraphId;
+
+    await store.saveSessionRecord({
+      id: 'sess_node_cleanup',
+      profileId: profile.profileId,
+      graphId,
+      targetNodeId: 'bayesian_inference',
+      mode: 'REVIEW',
+      providerId: 'mock',
+      messages: [],
+      diff: {
+        targetNodeId: 'bayesian_inference',
+        reasoningQuality: 3,
+        demonstratedCausalReasoning: true,
+        usedMultipleChoiceOnly: false,
+        evidenceSummary: 'Good causal answer.',
+        misconceptionsDetected: [],
+        resolvedMisconceptions: [],
+        proposedAdjacentNodes: [],
+      },
+      completedAt: '2026-12-10T15:01:00Z',
+    });
+
+    await store.savePrimerForNode(profile.profileId, graphId, {
+      nodeId: 'bayesian_inference',
+      audienceLevel: 'adult_expert',
+      title: 'Bayesian Primer',
+      markdownBody: 'Prior times likelihood.',
+      followUps: [],
+      generatedByProvider: 'mock',
+      generatedAt: '2026-12-10T15:02:00Z',
+    });
+
+    await store.deleteNodeArtifacts(profile.profileId, graphId, 'bayesian_inference');
+
+    expect(
+      await store.listSessionsForNode(profile.profileId, graphId, 'bayesian_inference'),
+    ).toHaveLength(0);
+    expect(
+      await store.getPrimerForNode(profile.profileId, graphId, 'bayesian_inference'),
+    ).toBeUndefined();
+  });
 });
 
 describe('Stripped .json cartridge export/import', () => {

@@ -98,6 +98,15 @@ describe('GraphSchema referential integrity', () => {
     const result = GraphSchema.safeParse(dangling);
     expect(result.success).toBe(false);
   });
+
+  it('rejects self-loop edges where source === target', () => {
+    const selfLoop = {
+      ...baseGraph,
+      edges: [{ source: 'n1', target: 'n1', relation: 'related', weight: 0.5 }],
+    };
+    const result = GraphSchema.safeParse(selfLoop);
+    expect(result.success).toBe(false);
+  });
 });
 
 describe('cartridge serialization and embedding stripping', () => {
@@ -321,5 +330,50 @@ describe('parseVisualBlockLenient (real-world LLM visual JSON resilience)', () =
       expect(diagram.edges[0]?.from).toBe('a');
       expect(diagram.edges[0]?.to).toBe('b');
     }
+  });
+
+  it('caps oversized plot point arrays and map route coordinates against rendering DoS', () => {
+    const hugePlot = parseVisualBlockLenient(
+      JSON.stringify({
+        type: 'plot',
+        title: 'Dense Scatter',
+        xDomain: [0, 1000],
+        series: [
+          {
+            label: 'Points',
+            style: 'scatter',
+            points: Array.from({ length: 1200 }, (_, i) => [i, i % 10]),
+          },
+        ],
+      }),
+    );
+    expect(hugePlot?.type).toBe('plot');
+    if (hugePlot?.type === 'plot') {
+      expect(hugePlot.series[0]?.points).toHaveLength(500);
+    }
+
+    const hugeMap = parseVisualBlockLenient(
+      JSON.stringify({
+        type: 'map',
+        title: 'Long Route',
+        region: 'world',
+        markers: [{ label: 'Origin', lon: 0, lat: 0 }],
+        routes: [
+          {
+            label: 'Huge Path',
+            coordinates: Array.from({ length: 450 }, (_, i) => [(i % 180) - 90, 10]),
+          },
+        ],
+      }),
+    );
+    expect(hugeMap?.type).toBe('map');
+    if (hugeMap?.type === 'map') {
+      expect(hugeMap.routes[0]?.coordinates).toHaveLength(200);
+    }
+  });
+
+  it('rejects cartridge JSON exceeding the 5 MB safety limit', () => {
+    const oversized = `{"schemaVersion":1,"padding":"${'a'.repeat(5 * 1024 * 1024 + 64)}"}`;
+    expect(() => deserializeCartridge(oversized)).toThrow(/safety limit/i);
   });
 });

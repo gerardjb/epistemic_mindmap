@@ -1,6 +1,7 @@
 import type {
   CandidateNode,
   CartographerDiff,
+  ChatMessage,
   KnowledgeEdge,
   KnowledgeGraph,
   KnowledgeNode,
@@ -10,6 +11,7 @@ import type {
 export const RETENTION_REVIEW_THRESHOLD = 0.8;
 export const MASTERY_THRESHOLD = 0.8;
 export const NON_CAUSAL_SCORE_CAP = 0.79;
+export const MIN_CAUSAL_LEARNER_CHARS = 15;
 
 // Standard FSRS power-law forgetting curve constants:
 // R(t, S) = (1 + F * (t / S))^(-C), yielding R(S, S) = 0.90.
@@ -97,6 +99,31 @@ function computeNextStabilityDays(
   // quality === 4
   const base = currentStabilityDays > 0 ? currentStabilityDays * 1.85 * spacingBonus : 8;
   return roundTo(Math.min(365, Math.max(7, base)), 2);
+}
+
+/**
+ * Pure deterministic floor guarding against empty or trivial transcripts bypassing the
+ * Mastery Gate (e.g., via Cartographer hallucination or prompt injection).
+ */
+export function enforceTranscriptMasteryFloor(
+  diff: CartographerDiff,
+  messages: readonly ChatMessage[],
+): CartographerDiff {
+  const learnerMessages = messages.filter((m) => m.role === 'user');
+  const totalNonWhitespaceChars = learnerMessages.reduce(
+    (sum, msg) => sum + msg.content.replace(/\s+/g, '').length,
+    0,
+  );
+
+  if (learnerMessages.length === 0 || totalNonWhitespaceChars < MIN_CAUSAL_LEARNER_CHARS) {
+    return {
+      ...diff,
+      reasoningQuality: Math.min(diff.reasoningQuality, 2) as 1 | 2 | 3 | 4,
+      demonstratedCausalReasoning: false,
+    };
+  }
+
+  return diff;
 }
 
 /**

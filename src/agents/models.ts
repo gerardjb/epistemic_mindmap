@@ -85,10 +85,13 @@ export async function fetchAvailableModels({
   }
 
   if (providerId === 'google') {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
-      trimmedKey,
-    )}`;
-    const response = await fetchImpl(url, { method: 'GET', signal });
+    const response = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/models', {
+      method: 'GET',
+      headers: {
+        'x-goog-api-key': trimmedKey,
+      },
+      signal,
+    });
     if (!response.ok) {
       throw new Error(`Google Gemini model list request failed (${response.status}).`);
     }
