@@ -43,6 +43,7 @@ import {
   exportCartridgeJson,
   getDefaultAtlasStore,
   importCartridgeJson,
+  resolveDefaultCartridgeId,
   setStoredActiveProfileId,
   type AtlasPersistenceStore,
 } from '../storage';
@@ -128,12 +129,27 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const embedder = useMemo(() => options.embedder ?? getDefaultEmbedderClient(), [options.embedder]);
   const autoEmbedMissing = options.autoEmbedMissing ?? true;
 
-  const [profiles, setProfiles] = useState<ProfileMetadata[]>(() => buildFallbackInitialProfiles());
-  const [activeProfileId, setActiveProfileId] = useState<string>(
-    () => buildFallbackInitialProfiles()[0]!.profileId,
+  const initialProfiles = useMemo(() => buildFallbackInitialProfiles(), []);
+  const initialDefaultCartridge = useMemo(() => {
+    const preferredId = resolveDefaultCartridgeId();
+    return (
+      (preferredId ? VALIDATED_CATALOG.cartridges.find((c) => c.id === preferredId) : undefined) ??
+      VALIDATED_CATALOG.cartridges[0]!
+    );
+  }, []);
+  const initialDefaultProfile = useMemo(
+    () =>
+      initialProfiles.find((p) => p.activeGraphId === initialDefaultCartridge.id) ??
+      initialProfiles[0]!,
+    [initialDefaultCartridge.id, initialProfiles],
   );
-  const [graphs, setGraphs] = useState<KnowledgeGraph[]>(() => [VALIDATED_CATALOG.cartridges[0]!]);
-  const [activeGraphId, setActiveGraphId] = useState<string>(VALIDATED_CATALOG.cartridges[0]!.id);
+
+  const [profiles, setProfiles] = useState<ProfileMetadata[]>(() => initialProfiles);
+  const [activeProfileId, setActiveProfileId] = useState<string>(
+    () => initialDefaultProfile.profileId,
+  );
+  const [graphs, setGraphs] = useState<KnowledgeGraph[]>(() => [initialDefaultCartridge]);
+  const [activeGraphId, setActiveGraphId] = useState<string>(initialDefaultCartridge.id);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [isChallengeOpen, setIsChallengeOpen] = useState<boolean>(false);
   const [isPrimerOpen, setIsPrimerOpen] = useState<boolean>(false);
@@ -146,11 +162,11 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     state: embedder.isSupported ? 'idle' : 'unavailable',
     progress: 0,
     embeddedCount: 0,
-    totalCount: VALIDATED_CATALOG.cartridges[0]!.nodes.length,
+    totalCount: initialDefaultCartridge.nodes.length,
   }));
 
-  const activeGraphRef = useRef<KnowledgeGraph>(VALIDATED_CATALOG.cartridges[0]!);
-  const activeProfileRef = useRef<ProfileMetadata>(buildFallbackInitialProfiles()[0]!);
+  const activeGraphRef = useRef<KnowledgeGraph>(initialDefaultCartridge);
+  const activeProfileRef = useRef<ProfileMetadata>(initialDefaultProfile);
   const activeProfileIdRef = useRef<string>(activeProfileId);
   const embeddingInFlightKeyRef = useRef<string | null>(null);
 

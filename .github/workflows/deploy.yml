@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - main
+      - alpha1
   workflow_dispatch:
 
 permissions:
@@ -19,38 +20,72 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Add future tester/preview branches here to publish them in parallel under
+        # https://<user>.github.io/<repo>/<subpath>/ with isolated IndexedDB namespaces.
+        include:
+          - branch: master
+            subpath: ""
+            db_name: ""
+            default_cartridge_id: ""
+          - branch: alpha1
+            subpath: "alpha1"
+            db_name: "epistemic-atlas-alpha1"
+            default_cartridge_id: "tunisia_history_culture"
+
     steps:
-      - name: Checkout repository
+      - name: Check whether branch exists on remote
+        id: check_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git ls-remote --exit-code --heads "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "${{ matrix.branch }}" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Branch '${{ matrix.branch }}' not pushed to remote yet — skipping."
+          fi
+
+      - name: Checkout branch
+        if: steps.check_branch.outputs.exists == 'true'
         uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
 
       - name: Setup Node.js
+        if: steps.check_branch.outputs.exists == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
+        if: steps.check_branch.outputs.exists == 'true'
         run: npm ci
 
       - name: Typecheck and unit tests
+        if: steps.check_branch.outputs.exists == 'true'
         run: |
           npm run typecheck
           npm test
 
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Build static bundle for GitHub Pages
+      - name: Build static bundle
+        if: steps.check_branch.outputs.exists == 'true'
         env:
-          # Automatically scopes Vite asset/worker paths to /<repo>/ on github.io.
-          # Override to "/" if using a custom domain (CNAME).
-          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_BASE_PATH: ${{ matrix.subpath != '' && format('/{0}/{1}/', github.event.repository.name, matrix.subpath) || format('/{0}/', github.event.repository.name) }}
+          VITE_DB_NAME: ${{ matrix.db_name }}
+          VITE_DEFAULT_CARTRIDGE_ID: ${{ matrix.default_cartridge_id }}
         run: npm run build
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Upload branch build artifact
+        if: steps.check_branch.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
         with:
+          name: pages-dist-${{ matrix.branch }}
           path: dist
+          retention-days: 1
 
   deploy:
     environment:
@@ -59,6 +94,55 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Download all built branch artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pages-dist-*
+          path: downloaded-builds
+
+      - name: Assemble combined GitHub Pages site tree
+        run: |
+          mkdir -p site
+          touch site/.nojekyll
+
+          if [ -d "downloaded-builds/pages-dist-master" ]; then
+            cp -r downloaded-builds/pages-dist-master/. site/
+          fi
+
+          for dir in downloaded-builds/pages-dist-*; do
+            [ -d "$dir" ] || continue
+            branch="${dir##*pages-dist-}"
+            if [ "$branch" != "master" ]; then
+              mkdir -p "site/$branch"
+              cp -r "$dir/." "site/$branch/"
+            fi
+          done
+
+          ls -la site
+
+      - name: Upload combined Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Publish branch URLs to workflow summary
+        run: |
+          BASE_URL="${{ steps.deployment.outputs.page_url }}"
+          {
+            echo "### Deployed Epistemic Atlas Branches"
+            echo "- **master:** ${BASE_URL}"
+            for dir in downloaded-builds/pages-dist-*; do
+              [ -d "$dir" ] || continue
+              branch="${dir##*pages-dist-}"
+              if [ "$branch" != "master" ]; then
+                echo "- **${branch}:** ${BASE_URL}${branch}/"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

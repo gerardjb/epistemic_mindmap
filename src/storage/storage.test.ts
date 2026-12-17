@@ -9,7 +9,9 @@ import {
   clearAllByokApiKeys,
   clearByokApiKey,
   createAtlasStore,
+  DEFAULT_DATABASE_NAME,
   exportCartridgeJson,
+  getActiveProfileStorageKey,
   getByokApiKey,
   getProviderSettings,
   importCartridgeJson,
@@ -216,6 +218,22 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
     expect(
       await store.getPrimerForNode(profile.profileId, graphId, 'bayesian_inference'),
     ).toBeUndefined();
+  });
+
+  it('supports defaultCartridgeId initial selection and namespaces active-profile key per custom DB', async () => {
+    expect(getActiveProfileStorageKey(DEFAULT_DATABASE_NAME)).toBe(
+      'epistemic-atlas:active-profile:v1',
+    );
+    expect(getActiveProfileStorageKey('epistemic-atlas-alpha1')).toBe(
+      'epistemic-atlas:active-profile:v1:epistemic-atlas-alpha1',
+    );
+
+    const store = createAtlasStore({ forceMemory: true });
+    const seeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES, {
+      defaultCartridgeId: 'kids_algebra_world_history',
+    });
+
+    expect(seeded.activeProfile.activeGraphId).toBe('kids_algebra_world_history');
   });
 });
 

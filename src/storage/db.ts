@@ -25,13 +25,31 @@ export type StoredPrimerRecord = {
   updatedAt: string;
 };
 
+export const DEFAULT_DATABASE_NAME = 'epistemic-atlas-db';
+
+export function resolveConfiguredDatabaseName(): string {
+  const configured =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_DB_NAME as string | undefined)?.trim()
+      : undefined;
+  return configured && configured.length > 0 ? configured : DEFAULT_DATABASE_NAME;
+}
+
+export function resolveDefaultCartridgeId(): string | undefined {
+  const configured =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_DEFAULT_CARTRIDGE_ID as string | undefined)?.trim()
+      : undefined;
+  return configured && configured.length > 0 ? configured : undefined;
+}
+
 export class EpistemicAtlasDB extends Dexie {
   profiles!: EntityTable<ProfileMetadata, 'profileId'>;
   graphs!: Table<StoredGraphRecord, [string, string]>;
   sessions!: EntityTable<SessionRecord, 'id'>;
   primers!: Table<StoredPrimerRecord, [string, string, string]>;
 
-  constructor(databaseName = 'epistemic-atlas-db') {
+  constructor(databaseName = resolveConfiguredDatabaseName()) {
     super(databaseName);
     this.version(1).stores({
       profiles: 'profileId, name, updatedAt',
@@ -77,7 +95,10 @@ export type AtlasPersistenceStore = {
   deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void>;
   deleteNodeArtifacts(profileId: string, graphId: string, nodeId: string): Promise<void>;
   deleteGraphArtifacts(profileId: string, graphId: string): Promise<void>;
-  ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]): Promise<{
+  ensureSeededProfiles(
+    starterCartridges: readonly KnowledgeGraph[],
+    options?: { defaultCartridgeId?: string },
+  ): Promise<{
     profiles: ProfileMetadata[];
     activeProfile: ProfileMetadata;
     graphs: KnowledgeGraph[];
@@ -85,21 +106,30 @@ export type AtlasPersistenceStore = {
   clearAll(): Promise<void>;
 };
 
-const ACTIVE_PROFILE_STORAGE_KEY = 'epistemic-atlas:active-profile:v1';
+const ACTIVE_PROFILE_STORAGE_KEY_PREFIX = 'epistemic-atlas:active-profile:v1';
 
-export function getStoredActiveProfileId(): string | null {
+export function getActiveProfileStorageKey(
+  databaseName: string = resolveConfiguredDatabaseName(),
+): string {
+  if (!databaseName || databaseName === DEFAULT_DATABASE_NAME) {
+    return ACTIVE_PROFILE_STORAGE_KEY_PREFIX;
+  }
+  return `${ACTIVE_PROFILE_STORAGE_KEY_PREFIX}:${databaseName}`;
+}
+
+export function getStoredActiveProfileId(databaseName?: string): string | null {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
-    return window.localStorage.getItem(ACTIVE_PROFILE_STORAGE_KEY);
+    return window.localStorage.getItem(getActiveProfileStorageKey(databaseName));
   } catch {
     return null;
   }
 }
 
-export function setStoredActiveProfileId(profileId: string): void {
+export function setStoredActiveProfileId(profileId: string, databaseName?: string): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, profileId);
+    window.localStorage.setItem(getActiveProfileStorageKey(databaseName), profileId);
   } catch {
     // Ignore storage quota or private-mode errors
   }
@@ -135,6 +165,7 @@ function cloneGraph(graph: KnowledgeGraph): KnowledgeGraph {
 async function seedProfilesIfEmpty(
   store: AtlasPersistenceStore,
   starterCartridges: readonly KnowledgeGraph[],
+  options?: { defaultCartridgeId?: string },
 ): Promise<{
   profiles: ProfileMetadata[];
   activeProfile: ProfileMetadata;
@@ -162,8 +193,12 @@ async function seedProfilesIfEmpty(
   }
 
   const storedActiveId = getStoredActiveProfileId();
+  const preferredCartridgeId = options?.defaultCartridgeId ?? resolveDefaultCartridgeId();
+  const preferredProfile = preferredCartridgeId
+    ? profiles.find((p) => p.activeGraphId === preferredCartridgeId)
+    : undefined;
   const activeProfile =
-    profiles.find((p) => p.profileId === storedActiveId) ?? profiles[0]!;
+    profiles.find((p) => p.profileId === storedActiveId) ?? preferredProfile ?? profiles[0]!;
 
   let graphs = await store.listGraphsForProfile(activeProfile.profileId);
   if (graphs.length === 0) {
@@ -317,8 +352,11 @@ class DexieAtlasStore implements AtlasPersistenceStore {
     });
   }
 
-  ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]) {
-    return seedProfilesIfEmpty(this, starterCartridges);
+  ensureSeededProfiles(
+    starterCartridges: readonly KnowledgeGraph[],
+    options?: { defaultCartridgeId?: string },
+  ) {
+    return seedProfilesIfEmpty(this, starterCartridges, options);
   }
 
   async clearAll(): Promise<void> {
@@ -491,8 +529,11 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
     }
   }
 
-  ensureSeededProfiles(starterCartridges: readonly KnowledgeGraph[]) {
-    return seedProfilesIfEmpty(this, starterCartridges);
+  ensureSeededProfiles(
+    starterCartridges: readonly KnowledgeGraph[],
+    options?: { defaultCartridgeId?: string },
+  ) {
+    return seedProfilesIfEmpty(this, starterCartridges, options);
   }
 
   async clearAll(): Promise<void> {
