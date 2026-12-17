@@ -6,6 +6,8 @@ import {
   Compass,
   Layers,
   Loader2,
+  Mic,
+  MicOff,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -13,6 +15,9 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -26,6 +31,7 @@ import type {
 import type { SessionEvaluationOutcome } from '../services/useAtlasState';
 import { useChallengeSession } from '../services/useChallengeSession';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
+import { useVoiceMode } from '../services/useVoiceMode';
 import { RichMessageContent } from './RichMessageContent';
 
 const MODE_STYLE: Record<
@@ -116,6 +122,25 @@ export function ChallengeDrawer({
   const [confidence, setConfidence] = useState<ConfidenceLevel | null>(null);
   const [addingCandidateId, setAddingCandidateId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const lastSpokenMessageIdxRef = useRef<number>(-1);
+
+  const {
+    isSttSupported,
+    isTtsSupported,
+    isListening,
+    interimTranscript,
+    voiceError,
+    isSpeaking,
+    speakingKey,
+    autoReadReplies,
+    setAutoReadReplies,
+    startListening,
+    stopListening,
+    speakText,
+    stopSpeaking,
+    stopAllVoice,
+    clearVoiceError,
+  } = useVoiceMode();
 
   const {
     activeContext,
@@ -146,6 +171,25 @@ export function ChallengeDrawer({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, streamingText, evaluation]);
 
+  // Reset voice state when switching target node or restarting a session
+  useEffect(() => {
+    lastSpokenMessageIdxRef.current = -1;
+    stopAllVoice();
+  }, [activeContext.targetNode.id, stopAllVoice]);
+
+  // Opt-in auto-read for newly completed assistant tutor turns
+  useEffect(() => {
+    if (!autoReadReplies || !isTtsSupported || isStreaming || messages.length === 0) {
+      return;
+    }
+    const lastIdx = messages.length - 1;
+    const lastMsg = messages[lastIdx];
+    if (lastMsg?.role === 'assistant' && lastSpokenMessageIdxRef.current !== lastIdx) {
+      lastSpokenMessageIdxRef.current = lastIdx;
+      speakText(lastMsg.content, `msg-${lastIdx}`);
+    }
+  }, [autoReadReplies, isStreaming, isTtsSupported, messages, speakText]);
+
   const modeStyle = MODE_STYLE[activeContext.sessionMode];
   const providerMeta = PROVIDER_CATALOG[providerId];
 
@@ -153,7 +197,23 @@ export function ChallengeDrawer({
     activeContext.sessionMode === 'FRONTIER' &&
     userTurnCount >= activeContext.pedagogicalConstraints.maxTurnsBeforeDiagnostic;
 
+  const handleToggleMic = () => {
+    if (isListening) {
+      stopListening();
+      return;
+    }
+    startListening({
+      onFinalTranscript: (transcript) => {
+        setDraft((prev) => {
+          const trimmed = prev.trimEnd();
+          return trimmed ? `${trimmed} ${transcript}` : transcript;
+        });
+      },
+    });
+  };
+
   const handleSubmit = async () => {
+    stopListening();
     const trimmed = draft.trim();
     if (!trimmed || isStreaming || isEvaluating) return;
     const confidenceTag = confidence
@@ -224,11 +284,38 @@ export function ChallengeDrawer({
           </div>
 
           <div className="flex items-center gap-1">
+            {isTtsSupported && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !autoReadReplies;
+                  setAutoReadReplies(next);
+                  if (!next) stopSpeaking();
+                }}
+                aria-pressed={autoReadReplies}
+                aria-label={autoReadReplies ? 'Disable auto-read tutor replies' : 'Enable auto-read tutor replies'}
+                title={autoReadReplies ? 'Auto-read voice ON (tap to mute)' : 'Auto-read voice OFF (tap to enable)'}
+                className={`rounded-lg p-2 transition ${
+                  autoReadReplies || isSpeaking
+                    ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-300 dark:hover:bg-indigo-500/30'
+                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                }`}
+              >
+                {autoReadReplies || isSpeaking ? (
+                  <Volume2 className="h-4 w-4" />
+                ) : (
+                  <VolumeX className="h-4 w-4" />
+                )}
+              </button>
+            )}
             <button
               type="button"
-              onClick={restartSession}
+              onClick={() => {
+                stopAllVoice();
+                restartSession();
+              }}
               disabled={isStreaming || isEvaluating}
-              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label="Restart Socratic session"
               title="Restart session"
             >
@@ -236,8 +323,11 @@ export function ChallengeDrawer({
             </button>
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              onClick={() => {
+                stopAllVoice();
+                onClose();
+              }}
+              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label="Close challenge drawer"
             >
               <X className="h-4 w-4" />
@@ -288,6 +378,8 @@ export function ChallengeDrawer({
       <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
         {messages.map((message, index) => {
           const isUser = message.role === 'user';
+          const msgKey = `msg-${index}`;
+          const isThisSpeaking = isSpeaking && speakingKey === msgKey;
           return (
             <div
               key={`${message.timestamp}-${index}`}
@@ -301,13 +393,36 @@ export function ChallengeDrawer({
                 }`}
               >
                 <div
-                  className={`mb-1 text-[10px] font-semibold tracking-wider uppercase ${
+                  className={`mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold tracking-wider uppercase ${
                     isUser
                       ? 'text-indigo-100/90'
                       : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  {isUser ? 'You' : `${activeContext.sessionMode} Tutor`}
+                  <span>{isUser ? 'You' : `${activeContext.sessionMode} Tutor`}</span>
+                  {!isUser && isTtsSupported && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isThisSpeaking ? stopSpeaking() : speakText(message.content, msgKey)
+                      }
+                      aria-label={isThisSpeaking ? 'Stop reading aloud' : 'Read tutor reply aloud'}
+                      title={isThisSpeaking ? 'Stop reading' : 'Read aloud'}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium normal-case text-slate-500 transition hover:bg-slate-200/80 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      {isThisSpeaking ? (
+                        <>
+                          <Square className="h-2.5 w-2.5 fill-current text-rose-500" />
+                          <span>Stop</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="h-3 w-3" />
+                          <span>Listen</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
                 <RichMessageContent
                   content={message.content}
@@ -570,6 +685,47 @@ export function ChallengeDrawer({
             </div>
           </div>
 
+          {(isListening || voiceError) && (
+            <div
+              role="status"
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[11px] ${
+                voiceError
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200'
+                  : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                {isListening && (
+                  <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500" />
+                )}
+                <span className="truncate">
+                  {voiceError ??
+                    (interimTranscript
+                      ? `Listening: “${interimTranscript}”`
+                      : 'Listening — speak your explanation...')}
+                </span>
+              </span>
+              {voiceError ? (
+                <button
+                  type="button"
+                  onClick={clearVoiceError}
+                  aria-label="Dismiss voice notice"
+                  className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={stopListening}
+                  className="shrink-0 font-semibold underline underline-offset-2"
+                >
+                  Stop
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="flex items-end gap-2">
             <textarea
               value={draft}
@@ -577,10 +733,31 @@ export function ChallengeDrawer({
               onKeyDown={handleKeyDown}
               disabled={isStreaming || isEvaluating}
               rows={2}
-              placeholder="Explain why or how this works in your own words..."
+              placeholder={
+                isSttSupported
+                  ? 'Type or tap the mic to explain why/how in your own words...'
+                  : 'Explain why or how this works in your own words...'
+              }
               aria-label="Your Socratic response"
               className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
             />
+            {isSttSupported && (
+              <button
+                type="button"
+                onClick={handleToggleMic}
+                disabled={isStreaming || isEvaluating}
+                aria-pressed={isListening}
+                aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
+                title={isListening ? 'Stop listening' : 'Dictate response with voice'}
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border shadow-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  isListening
+                    ? 'animate-pulse border-rose-500 bg-rose-600 text-white hover:bg-rose-700'
+                    : 'border-slate-300 bg-white text-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-400 dark:hover:text-indigo-300'
+                }`}
+              >
+                {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleSubmit()}

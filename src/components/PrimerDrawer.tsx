@@ -11,16 +11,21 @@ import {
   LineChart,
   Loader2,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   RefreshCw,
   Send,
   Settings2,
   Sparkles,
+  Square,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { AudienceLevel, ProviderId, SessionContext, VisualBlockType } from '../schema';
 import { usePrimer, type AtlasPersistenceStore } from '../services/usePrimer';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
+import { useVoiceMode } from '../services/useVoiceMode';
 import { RichMessageContent } from './RichMessageContent';
 
 const AUDIENCE_BADGE: Record<AudienceLevel, string> = {
@@ -130,6 +135,22 @@ export function PrimerDrawer({
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   const {
+    isSttSupported,
+    isTtsSupported,
+    isListening,
+    interimTranscript,
+    voiceError,
+    isSpeaking,
+    speakingKey,
+    startListening,
+    stopListening,
+    speakText,
+    stopSpeaking,
+    stopAllVoice,
+    clearVoiceError,
+  } = useVoiceMode();
+
+  const {
     primer,
     streamingBody,
     isStreaming,
@@ -161,8 +182,29 @@ export function PrimerDrawer({
   const providerMeta = PROVIDER_CATALOG[providerId];
   const visibleMarkdown = primer?.markdownBody ?? streamingBody;
   const isBusy = isStreaming || isFollowUpStreaming;
+  const isReadingPrimer = isSpeaking && speakingKey === 'primer-body';
+
+  useEffect(() => {
+    stopAllVoice();
+  }, [sessionContext.targetNode.id, stopAllVoice]);
+
+  const handleToggleMic = () => {
+    if (isListening) {
+      stopListening();
+      return;
+    }
+    startListening({
+      onFinalTranscript: (transcript) => {
+        setFollowUpDraft((prev) => {
+          const trimmed = prev.trimEnd();
+          return trimmed ? `${trimmed} ${transcript}` : transcript;
+        });
+      },
+    });
+  };
 
   const handleSubmitFollowUp = async () => {
+    stopListening();
     const trimmed = followUpDraft.trim();
     if (!trimmed || isBusy || !primer) return;
     setFollowUpDraft('');
@@ -227,11 +269,35 @@ export function PrimerDrawer({
           </div>
 
           <div className="flex items-center gap-1">
+            {isTtsSupported && visibleMarkdown && !isStreaming && (
+              <button
+                type="button"
+                onClick={() =>
+                  isReadingPrimer ? stopSpeaking() : speakText(visibleMarkdown, 'primer-body')
+                }
+                aria-label={isReadingPrimer ? 'Stop reading primer aloud' : 'Read primer aloud'}
+                title={isReadingPrimer ? 'Stop reading' : 'Read lesson aloud'}
+                className={`rounded-lg p-2 transition ${
+                  isReadingPrimer
+                    ? 'bg-teal-100 text-teal-700 hover:bg-teal-200 dark:bg-teal-500/20 dark:text-teal-300 dark:hover:bg-teal-500/30'
+                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                }`}
+              >
+                {isReadingPrimer ? (
+                  <Square className="h-3.5 w-3.5 fill-current text-rose-500" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void regenerate()}
+              onClick={() => {
+                stopAllVoice();
+                void regenerate();
+              }}
               disabled={isBusy}
-              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label="Regenerate concept primer"
               title="Regenerate primer"
             >
@@ -240,7 +306,7 @@ export function PrimerDrawer({
             <button
               type="button"
               onClick={() => setIsExpanded((prev) => !prev)}
-              className="hidden rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 sm:inline-flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="hidden rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 sm:inline-flex dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label={isExpanded ? 'Collapse primer width' : 'Expand primer width'}
               title={isExpanded ? 'Compact width' : 'Expand width for figures'}
             >
@@ -248,8 +314,11 @@ export function PrimerDrawer({
             </button>
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              onClick={() => {
+                stopAllVoice();
+                onClose();
+              }}
+              className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label="Close primer drawer"
             >
               <X className="h-4 w-4" />
@@ -324,6 +393,8 @@ export function PrimerDrawer({
 
             {followUps.map((msg, idx) => {
               const isUser = msg.role === 'user';
+              const followKey = `fu-${idx}`;
+              const isThisSpeaking = isSpeaking && speakingKey === followKey;
               return (
                 <div
                   key={`${msg.timestamp}-${idx}`}
@@ -337,11 +408,33 @@ export function PrimerDrawer({
                     }`}
                   >
                     <div
-                      className={`mb-1 text-[10px] font-semibold tracking-wider uppercase ${
+                      className={`mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold tracking-wider uppercase ${
                         isUser ? 'text-teal-100/90' : 'text-teal-700 dark:text-teal-300'
                       }`}
                     >
-                      {isUser ? 'You' : 'Expository Guide'}
+                      <span>{isUser ? 'You' : 'Expository Guide'}</span>
+                      {!isUser && isTtsSupported && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isThisSpeaking ? stopSpeaking() : speakText(msg.content, followKey)
+                          }
+                          aria-label={isThisSpeaking ? 'Stop reading aloud' : 'Read explanation aloud'}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium normal-case text-slate-500 transition hover:bg-slate-200/80 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                        >
+                          {isThisSpeaking ? (
+                            <>
+                              <Square className="h-2.5 w-2.5 fill-current text-rose-500" />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3 w-3" />
+                              <span>Listen</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
                     <RichMessageContent
                       content={msg.content}
@@ -395,6 +488,47 @@ export function PrimerDrawer({
           ))}
         </div>
 
+        {(isListening || voiceError) && (
+          <div
+            role="status"
+            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[11px] ${
+              voiceError
+                ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200'
+                : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              {isListening && (
+                <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-rose-500" />
+              )}
+              <span className="truncate">
+                {voiceError ??
+                  (interimTranscript
+                    ? `Listening: “${interimTranscript}”`
+                    : 'Listening — speak your question or visual request...')}
+              </span>
+            </span>
+            {voiceError ? (
+              <button
+                type="button"
+                onClick={clearVoiceError}
+                aria-label="Dismiss voice notice"
+                className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={stopListening}
+                className="shrink-0 font-semibold underline underline-offset-2"
+              >
+                Stop
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Free-Form Follow-Up Input */}
         <div className="flex items-end gap-2">
           <textarea
@@ -403,26 +537,50 @@ export function PrimerDrawer({
             onKeyDown={handleKeyDown}
             disabled={isBusy || !primer}
             rows={1}
-            placeholder="Ask a follow-up or steer the lesson (e.g., 'Show a map', 'Explain simpler')..."
+            placeholder={
+              isSttSupported
+                ? "Ask or tap mic (e.g., 'Show a map', 'Explain simpler')..."
+                : "Ask a follow-up or steer the lesson (e.g., 'Show a map', 'Explain simpler')..."
+            }
             aria-label="Steer expository lesson"
-            className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 focus:outline-none disabled:opacity-60 sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
           />
+          {isSttSupported && (
+            <button
+              type="button"
+              onClick={handleToggleMic}
+              disabled={isBusy || !primer}
+              aria-pressed={isListening}
+              aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+              title={isListening ? 'Stop listening' : 'Ask follow-up by voice'}
+              className={`flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl border shadow-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                isListening
+                  ? 'animate-pulse border-rose-500 bg-rose-600 text-white hover:bg-rose-700'
+                  : 'border-slate-300 bg-white text-slate-700 hover:border-teal-400 hover:text-teal-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-teal-400 dark:hover:text-teal-300'
+              }`}
+            >
+              {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleSubmitFollowUp()}
             disabled={!followUpDraft.trim() || isBusy || !primer}
             aria-label="Send expository question"
-            className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-xs transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400"
+            className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-xs transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400"
           >
-            <Send className="h-3.5 w-3.5" />
+            <Send className="h-4 w-4" />
           </button>
         </div>
 
         {/* Handoff CTA to earn mastery */}
         <button
           type="button"
-          onClick={onStartChallenge}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+          onClick={() => {
+            stopAllVoice();
+            onStartChallenge();
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
         >
           <Sparkles className="h-3.5 w-3.5" />
           <span>Test Understanding · Launch {sessionContext.sessionMode} Session</span>
