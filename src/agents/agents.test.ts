@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CartographerDiffSchema,
+  GraphSchema,
   SessionContextSchema,
   type AudienceLevel,
   type ChatMessage,
@@ -24,8 +25,11 @@ import {
   evaluateSessionTranscript,
   extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
+  extractAndParseCartridgeDraft,
   fetchAvailableModels,
   generateBridgeNodes,
+  generateKnowledgeCartridge,
+  materializeNaiveKnowledgeGraph,
   resolveOpenRouterReferer,
   StreamTimeoutError,
   streamNodePrimer,
@@ -619,5 +623,81 @@ describe('Streaming Expository Primer Agent', () => {
       mockChunkDelayMs: 0,
     });
     expect(plotReply).toContain('"type":"plot"');
+  });
+});
+
+describe('On-the-Fly Knowledge Space Cartridge Curator', () => {
+  it('generates valid 100% naive KnowledgeGraphs in Mock mode for Focused (8), Standard (12), and Deep (16) presets', async () => {
+    for (const nodeCount of [8, 12, 16]) {
+      const graph = await generateKnowledgeCartridge({
+        topic: 'Tunisia: History & Culture',
+        focusContext: 'Carthage, regional cuisine, and modern society',
+        audienceLevel: 'adult_general',
+        nodeCount,
+        providerId: 'mock',
+      });
+
+      expect(() => GraphSchema.parse(graph)).not.toThrow();
+      expect(graph.nodes).toHaveLength(nodeCount);
+      expect(graph.defaultAudienceLevel).toBe('adult_general');
+      expect(graph.edges.length).toBeGreaterThanOrEqual(nodeCount - 1);
+
+      // Every generated node MUST be strictly naive with no LLM-invented scores or embeddings
+      for (const node of graph.nodes) {
+        expect(node.status).toBe('UNVISITED');
+        expect(node.proficiency.score).toBe(0);
+        expect(node.proficiency.stabilityDays).toBe(0);
+        expect(node.proficiency.lastReviewed).toBeNull();
+        expect(node.proficiency.evidenceCount).toBe(0);
+        expect(node.proficiency.hasCausalExplanation).toBe(false);
+        expect(node.embedding).toBeUndefined();
+      }
+    }
+  });
+
+  it('extracts messy fenced/thinking JSON, normalizes edge aliases, strips self-loops/dangling edges, and connects orphans', () => {
+    const rawLlmOutput = `<think>Planning the graph...</think>
+Here is your cartridge:
+\`\`\`json
+{
+  "title": "Jazz Harmony",
+  "description": "Core tonal and modal jazz harmony.",
+  "nodes": [
+    { "id": "Intervals", "label": "Intervals & Scale Degrees", "summary": "Distances between pitches." },
+    { "id": "Intervals", "label": "Chord Tones & Triads", "summary": "Stacking thirds over roots." },
+    { "id": "ii_v_i", "label": "ii-V-I Cadences", "summary": "Functional turnaround progression." },
+    { "id": "modal_interchange", "label": "Modal Interchange", "summary": "Borrowing chords from parallel modes." },
+  ],
+  "edges": [
+    { "from": "Intervals", "to": "ii_v_i", "type": "prerequisite", "weight": 0.85 },
+    { "source": "ii_v_i", "target": "ii_v_i", "relation": "related", "weight": 0.9 },
+    { "source": "ii_v_i", "target": "nonexistent_node", "relation": "extends", "weight": 0.7 },
+  ]
+}
+\`\`\``;
+
+    const draft = extractAndParseCartridgeDraft(rawLlmOutput);
+    expect(draft.title).toBe('Jazz Harmony');
+    expect(draft.nodes).toHaveLength(4);
+
+    const graph = materializeNaiveKnowledgeGraph(draft, 'adult_expert', 'Jazz Harmony');
+
+    expect(() => GraphSchema.parse(graph)).not.toThrow();
+    expect(graph.nodes).toHaveLength(4);
+    // Colliding IDs were deduplicated
+    expect(new Set(graph.nodes.map((n) => n.id)).size).toBe(4);
+    // No self-loops or dangling edges survived
+    const validIds = new Set(graph.nodes.map((n) => n.id));
+    for (const edge of graph.edges) {
+      expect(edge.source).not.toBe(edge.target);
+      expect(validIds.has(edge.source)).toBe(true);
+      expect(validIds.has(edge.target)).toBe(true);
+    }
+    // Every node has at least one incident edge (orphans connected cleanly)
+    for (const node of graph.nodes) {
+      expect(graph.edges.some((e) => e.source === node.id || e.target === node.id)).toBe(true);
+      expect(node.status).toBe('UNVISITED');
+      expect(node.proficiency.score).toBe(0);
+    }
   });
 });

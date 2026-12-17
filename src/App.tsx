@@ -9,7 +9,8 @@ import {
   X,
 } from 'lucide-react';
 import { ChallengeDrawer } from './components/ChallengeDrawer';
-import { ExploreTopicBar } from './components/ExploreTopicBar';
+import { CreateSpaceModal } from './components/CreateSpaceModal';
+import { ExploreTopicBar, type DistalTopicNudge } from './components/ExploreTopicBar';
 import { KnowledgeCloud } from './components/KnowledgeCloud';
 import { NodeInspector } from './components/NodeInspector';
 import { PrimerDrawer } from './components/PrimerDrawer';
@@ -27,6 +28,9 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isCreateSpaceOpen, setIsCreateSpaceOpen] = useState(false);
+  const [createSpaceInitialTopic, setCreateSpaceInitialTopic] = useState('');
+  const [distalNudge, setDistalNudge] = useState<DistalTopicNudge | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -48,6 +52,7 @@ export function App() {
     isPrimerOpen,
     isExploringTopic,
     isSpawningBridge,
+    isGeneratingCartridge,
     embedderStatus,
     storageBackend,
     statusNotice,
@@ -70,6 +75,7 @@ export function App() {
     removeNode,
     spawnBridgeToNode,
     exploreFreeformTopic,
+    createGeneratedCartridge,
     exportActiveCartridge,
     importCartridgeFromJson,
   } = useAtlasState();
@@ -95,6 +101,10 @@ export function App() {
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    setDistalNudge(null);
+  }, [activeGraph.id, activeProfile.profileId]);
 
   const existingNodeIds = useMemo(
     () => activeGraph.nodes.map((node) => node.id),
@@ -251,8 +261,41 @@ export function App() {
         <div className="relative min-w-0 flex-1">
           <ExploreTopicBar
             isExploring={isExploringTopic}
+            isGeneratingSpace={isGeneratingCartridge}
             embedderStatus={embedderStatus}
-            onExploreTopic={(topic) => exploreFreeformTopic(topic)}
+            distalNudge={distalNudge}
+            onExploreTopic={async (topic) => {
+              const result = await exploreFreeformTopic(topic);
+              if (result?.needsSpaceDecision) {
+                setDistalNudge({
+                  topic: result.topic,
+                  activeGraphTitle: result.activeGraphTitle,
+                  closestNodeLabel: result.fit.closestNodeLabel,
+                  maxSimilarity: result.fit.maxSimilarity,
+                  embedding: result.embedding,
+                });
+              } else {
+                setDistalNudge(null);
+              }
+            }}
+            onOpenNewSpace={() => {
+              setDistalNudge(null);
+              setCreateSpaceInitialTopic('');
+              setIsCreateSpaceOpen(true);
+            }}
+            onCreateSpaceFromNudge={(topic) => {
+              setDistalNudge(null);
+              setCreateSpaceInitialTopic(topic);
+              setIsCreateSpaceOpen(true);
+            }}
+            onAddDistalHereAnyway={async (nudge) => {
+              setDistalNudge(null);
+              await exploreFreeformTopic(nudge.topic, {
+                forcePlace: true,
+                precomputedEmbedding: nudge.embedding,
+              });
+            }}
+            onDismissNudge={() => setDistalNudge(null)}
           />
           <KnowledgeCloud
             graph={activeGraph}
@@ -328,6 +371,31 @@ export function App() {
           />
         )}
       </main>
+
+      <CreateSpaceModal
+        isOpen={isCreateSpaceOpen}
+        initialTopic={createSpaceInitialTopic}
+        defaultAudienceLevel={activeProfile.audienceLevel}
+        activeProvider={activeProvider}
+        activeProviderLabel={activeProviderMeta.label}
+        activeModelId={activeModelId}
+        hasActiveApiKey={hasActiveApiKey}
+        isGenerating={isGeneratingCartridge}
+        onCreateSpace={({ topic, focusContext, audienceLevel, nodeCount, signal }) =>
+          createGeneratedCartridge({
+            topic,
+            focusContext,
+            audienceLevel,
+            nodeCount,
+            providerId: activeProvider,
+            modelId: activeModelId,
+            apiKey: getApiKey(activeProvider),
+            signal,
+          })
+        }
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onClose={() => setIsCreateSpaceOpen(false)}
+      />
 
       <ProviderSettingsModal
         isOpen={isSettingsOpen}

@@ -8,6 +8,7 @@ import {
   type KnowledgeNode,
 } from '../schema';
 import {
+  FOREIGN_DOMAIN_SIMILARITY_THRESHOLD,
   NON_CAUSAL_SCORE_CAP,
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
@@ -18,6 +19,7 @@ import {
   addFreeformTopicToGraph,
   applyCartographerDiff,
   applyCartographerDiffToGraph,
+  assessTopicFitInGraph,
   computeEffectiveLinkDistancePx,
   computeGraphMetrics,
   computeLinkDistancePx,
@@ -671,5 +673,69 @@ describe('topology engine: cosine projection and mode routing', () => {
     ]);
     expect(substantive.reasoningQuality).toBe(4);
     expect(substantive.demonstratedCausalReasoning).toBe(true);
+  });
+
+  it('assessTopicFitInGraph flags foreign-domain topics below threshold and skips check when fewer than 3 nodes are embedded', () => {
+    const makeEmbeddedNode = (id: string, label: string, embedding?: number[]): KnowledgeNode => ({
+      id,
+      label,
+      summary: `${label} summary.`,
+      ...(embedding ? { embedding } : {}),
+      status: 'UNVISITED',
+      proficiency: {
+        score: 0,
+        stabilityDays: 0,
+        lastReviewed: null,
+        evidenceCount: 0,
+        hasCausalExplanation: false,
+      },
+      misconceptions: [],
+    });
+
+    const sparseGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'sparse_fit',
+      title: 'Sparse',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: [
+        makeEmbeddedNode('n1', 'Linear Algebra', [1, 0, 0]),
+        makeEmbeddedNode('n2', 'Calculus', [0.9, 0.43, 0]),
+        makeEmbeddedNode('n3', 'Unembedded Node'),
+      ],
+      edges: [],
+    };
+
+    // Only 2 embedded nodes -> must skip nudge so unembedded/offline maps never false-trigger
+    const sparseFit = assessTopicFitInGraph(sparseGraph, [0, 0, 1]);
+    expect(sparseFit.evaluated).toBe(false);
+    expect(sparseFit.isDistal).toBe(false);
+    expect(sparseFit.embeddedNodeCount).toBe(2);
+
+    const embeddedGraph: KnowledgeGraph = {
+      ...sparseGraph,
+      nodes: [
+        makeEmbeddedNode('n1', 'Linear Algebra', [1, 0, 0]),
+        makeEmbeddedNode('n2', 'Calculus', [0.9, 0.43, 0]),
+        makeEmbeddedNode('n3', 'Transformers', [0.85, 0.52, 0]),
+      ],
+    };
+
+    // Related frontier topic in the same vector neighborhood -> not distal
+    const relatedFit = assessTopicFitInGraph(embeddedGraph, [0.8, 0.6, 0]);
+    expect(relatedFit.evaluated).toBe(true);
+    expect(relatedFit.isDistal).toBe(false);
+    expect(relatedFit.maxSimilarity).toBeGreaterThanOrEqual(FOREIGN_DOMAIN_SIMILARITY_THRESHOLD);
+    expect(relatedFit.closestNodeLabel).toBe('Transformers');
+
+    // Orthogonal unrelated domain -> distal (< 0.22)
+    const distalFit = assessTopicFitInGraph(embeddedGraph, [0.05, 0.05, 0.997]);
+    expect(distalFit.evaluated).toBe(true);
+    expect(distalFit.isDistal).toBe(true);
+    expect(distalFit.maxSimilarity).toBeLessThan(FOREIGN_DOMAIN_SIMILARITY_THRESHOLD);
+    expect(distalFit.closestNodeId).toBe('n3');
+
+    // Missing topic embedding -> skip cleanly
+    expect(assessTopicFitInGraph(embeddedGraph, undefined).evaluated).toBe(false);
   });
 });

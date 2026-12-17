@@ -10,6 +10,13 @@ import type {
 import { computeRetentionProbability, needsReview } from './mastery';
 
 export const SCAFFOLD_DISTANCE_THRESHOLD = 0.35;
+/**
+ * Calibrated for 384-dim MiniLM-L6-v2 sentence embeddings:
+ * - Same-field frontier concepts typically score ~0.22–0.45 against at least one node in the atlas.
+ * - Unrelated/foreign domains typically score < 0.22 against EVERY node in the active graph.
+ */
+export const FOREIGN_DOMAIN_SIMILARITY_THRESHOLD = 0.22;
+export const MIN_EMBEDDED_NODES_FOR_FIT_CHECK = 3;
 
 export type NodeVisualCategory =
   | 'VISITED_MASTERED'
@@ -670,6 +677,77 @@ function computeLexicalOverlap(a: Set<string>, b: Set<string>): number {
   }
   if (shared === 0) return 0;
   return shared / Math.sqrt(a.size * b.size);
+}
+
+export type TopicGraphFitAssessment = {
+  evaluated: boolean;
+  isDistal: boolean;
+  maxSimilarity: number | null;
+  closestNodeId: string | null;
+  closestNodeLabel: string | null;
+  embeddedNodeCount: number;
+};
+
+/**
+ * Pure deterministic semantic-fit check comparing a candidate topic embedding against
+ * EVERY embedded node in the active graph (not only the visited center of mass).
+ *
+ * Returns `isDistal: true` when at least `MIN_EMBEDDED_NODES_FOR_FIT_CHECK` nodes have
+ * matching-dimension embeddings and even the single closest node in the graph falls
+ * below `threshold`, signaling that the topic likely belongs in its own Knowledge Space.
+ */
+export function assessTopicFitInGraph(
+  graph: KnowledgeGraph,
+  topicEmbedding?: readonly number[] | null,
+  threshold = FOREIGN_DOMAIN_SIMILARITY_THRESHOLD,
+): TopicGraphFitAssessment {
+  if (!topicEmbedding || topicEmbedding.length === 0) {
+    return {
+      evaluated: false,
+      isDistal: false,
+      maxSimilarity: null,
+      closestNodeId: null,
+      closestNodeLabel: null,
+      embeddedNodeCount: 0,
+    };
+  }
+
+  const dim = topicEmbedding.length;
+  const embeddedNodes = graph.nodes.filter(
+    (node): node is KnowledgeNode & { embedding: number[] } =>
+      Array.isArray(node.embedding) && node.embedding.length === dim,
+  );
+
+  if (embeddedNodes.length < MIN_EMBEDDED_NODES_FOR_FIT_CHECK) {
+    return {
+      evaluated: false,
+      isDistal: false,
+      maxSimilarity: null,
+      closestNodeId: null,
+      closestNodeLabel: null,
+      embeddedNodeCount: embeddedNodes.length,
+    };
+  }
+
+  let bestSim = -1;
+  let bestNode: KnowledgeNode | null = null;
+  for (const node of embeddedNodes) {
+    const sim = cosineSimilarity(topicEmbedding, node.embedding);
+    if (sim > bestSim) {
+      bestSim = sim;
+      bestNode = node;
+    }
+  }
+
+  const roundedSim = roundTo(Math.max(0, bestSim), 4);
+  return {
+    evaluated: true,
+    isDistal: roundedSim < threshold,
+    maxSimilarity: roundedSim,
+    closestNodeId: bestNode?.id ?? null,
+    closestNodeLabel: bestNode?.label ?? null,
+    embeddedNodeCount: embeddedNodes.length,
+  };
 }
 
 export type AddFreeformTopicInput = {

@@ -1,8 +1,8 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ChallengeDrawer } from '../components/ChallengeDrawer';
-import { ExploreTopicBar } from '../components/ExploreTopicBar';
+import { ExploreTopicBar, type DistalTopicNudge } from '../components/ExploreTopicBar';
 import { PrimerDrawer } from '../components/PrimerDrawer';
 import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
 import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
@@ -25,6 +25,7 @@ type HarnessProps = {
 
 function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
   const atlas = useAtlasState({ store, embedder });
+  const [distalNudge, setDistalNudge] = useState<DistalTopicNudge | null>(null);
   onExpose(atlas);
 
   return (
@@ -33,8 +34,33 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
       <div data-testid="node-count">{atlas.activeGraph.nodes.length}</div>
       <ExploreTopicBar
         isExploring={atlas.isExploringTopic}
+        isGeneratingSpace={atlas.isGeneratingCartridge}
         embedderStatus={atlas.embedderStatus}
-        onExploreTopic={(topic) => atlas.exploreFreeformTopic(topic)}
+        distalNudge={distalNudge}
+        onExploreTopic={async (topic) => {
+          const result = await atlas.exploreFreeformTopic(topic);
+          if (result?.needsSpaceDecision) {
+            setDistalNudge({
+              topic: result.topic,
+              activeGraphTitle: result.activeGraphTitle,
+              closestNodeLabel: result.fit.closestNodeLabel,
+              maxSimilarity: result.fit.maxSimilarity,
+              embedding: result.embedding,
+            });
+          } else {
+            setDistalNudge(null);
+          }
+        }}
+        onOpenNewSpace={() => {}}
+        onCreateSpaceFromNudge={() => setDistalNudge(null)}
+        onAddDistalHereAnyway={async (nudge) => {
+          setDistalNudge(null);
+          await atlas.exploreFreeformTopic(nudge.topic, {
+            forcePlace: true,
+            precomputedEmbedding: nudge.embedding,
+          });
+        }}
+        onDismissNudge={() => setDistalNudge(null)}
       />
       {atlas.selectedNode && atlas.selectedSessionContext && atlas.isPrimerOpen && (
         <PrimerDrawer
@@ -376,9 +402,13 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.embedderStatus.state).toBe('ready');
     expect(latestAtlas.activeGraph.nodes.every((n) => n.embedding?.length === 3)).toBe(true);
 
-    // Submit a distant free-form topic through ExploreTopicBar
-    const input = container.querySelector('input[aria-label="Explore topic input"]') as HTMLInputElement;
-    const form = container.querySelector('form[aria-label="Explore any topic"]') as HTMLFormElement;
+    // Submit a distant foreign-domain topic through ExploreTopicBar -> triggers Domain-Fit Nudge first
+    const input = container.querySelector(
+      'input[aria-label="Explore related topic input"]',
+    ) as HTMLInputElement;
+    const form = container.querySelector(
+      'form[aria-label="Explore related topic"]',
+    ) as HTMLFormElement;
     const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
 
     await act(async () => {
@@ -387,6 +417,22 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     });
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushPromises(6);
+
+    // Graph must NOT be mutated while awaiting the learner's decision on the Domain-Fit Nudge Card
+    expect(
+      latestAtlas.activeGraph.nodes.some((n) => n.label === 'Byzantine Mosaic Art'),
+    ).toBe(false);
+    expect(container.textContent).toContain('Create New Space');
+    expect(container.textContent).toContain('Add Here Anyway');
+
+    // Clicking "Add Here Anyway" places the topic with its precomputed [0, 0, 1] embedding in FRONTIER mode
+    const addAnywayBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Add Here Anyway'),
+    )!;
+    await act(async () => {
+      addAnywayBtn.click();
     });
     await flushPromises(6);
 
@@ -659,5 +705,64 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     const kidsGraphs = await store.listGraphsForProfile(kidsProfile.profileId);
     expect(kidsGraphs.some((g) => g.id === kidsOriginalId)).toBe(true);
     expect(kidsGraphs.some((g) => g.id === imported.id)).toBe(true);
+  });
+
+  it('creates an on-the-fly naive Knowledge Space, activates and persists it, and disambiguates duplicate topic IDs', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const originalGraphId = latestAtlas.activeGraph.id;
+
+    let createdFirst!: Awaited<ReturnType<typeof latestAtlas.createGeneratedCartridge>>;
+    await act(async () => {
+      createdFirst = await latestAtlas.createGeneratedCartridge({
+        topic: 'Marine Ecology',
+        focusContext: 'Coral reefs and pelagic food webs',
+        audienceLevel: 'adult_general',
+        nodeCount: 12,
+        providerId: 'mock',
+      });
+    });
+    await flushPromises(4);
+
+    expect(createdFirst.nodes).toHaveLength(12);
+    expect(createdFirst.nodes.every((n) => n.status === 'UNVISITED' && n.proficiency.score === 0)).toBe(
+      true,
+    );
+    expect(latestAtlas.activeGraph.id).toBe(createdFirst.id);
+    expect(latestAtlas.selectedNodeId).toBeNull();
+
+    // Creating a second space with the same subject disambiguates ID instead of overwriting
+    let createdSecond!: Awaited<ReturnType<typeof latestAtlas.createGeneratedCartridge>>;
+    await act(async () => {
+      createdSecond = await latestAtlas.createGeneratedCartridge({
+        topic: 'Marine Ecology',
+        audienceLevel: 'adult_general',
+        nodeCount: 8,
+        providerId: 'mock',
+      });
+    });
+    await flushPromises(4);
+
+    expect(createdSecond.id).not.toBe(createdFirst.id);
+    expect(createdSecond.id).toBe(`${createdFirst.id}_2`);
+    expect(latestAtlas.activeGraph.id).toBe(createdSecond.id);
+
+    const persistedGraphs = await store.listGraphsForProfile(latestAtlas.activeProfile.profileId);
+    expect(persistedGraphs.some((g) => g.id === originalGraphId)).toBe(true);
+    expect(persistedGraphs.some((g) => g.id === createdFirst.id)).toBe(true);
+    expect(persistedGraphs.some((g) => g.id === createdSecond.id)).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { generateBridgeNodes } from '../agents';
+import { generateBridgeNodes, generateKnowledgeCartridge } from '../agents';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
   RADIAL_FRONTIER_OUTER_PX,
@@ -8,6 +8,7 @@ import {
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
   applyCartographerDiffToGraph,
+  assessTopicFitInGraph,
   buildNodeEmbeddingText,
   computeEffectiveLinkDistancePx,
   computeGraphMetrics,
@@ -20,6 +21,7 @@ import {
   type AddFreeformTopicResult,
   type ComputedNodeMetrics,
   type NodeVisualCategory,
+  type TopicGraphFitAssessment,
 } from '../engine';
 import {
   ProfileMetadataSchema,
@@ -53,7 +55,7 @@ import {
   type EmbedderStatus,
 } from './embedderClient';
 
-export type { ComputedNodeMetrics, EmbedderStatus, NodeVisualCategory };
+export type { ComputedNodeMetrics, EmbedderStatus, NodeVisualCategory, TopicGraphFitAssessment };
 export {
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
@@ -61,6 +63,22 @@ export {
   computeLinkDistancePx,
   computeRadialTargetRadiusPx,
 };
+
+export type ExploreFreeformTopicResult =
+  | (AddFreeformTopicResult & { needsSpaceDecision?: false })
+  | {
+      needsSpaceDecision: true;
+      topic: string;
+      activeGraphId: string;
+      activeGraphTitle: string;
+      embedding?: number[];
+      fit: TopicGraphFitAssessment;
+      graph: KnowledgeGraph;
+      nodeId: '';
+      created: false;
+      semanticDistance: number;
+      recommendedMode: 'FRONTIER';
+    };
 
 export type AtlasSummaryStats = {
   totalNodes: number;
@@ -156,6 +174,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [isExploringTopic, setIsExploringTopic] = useState<boolean>(false);
   const [isSpawningBridge, setIsSpawningBridge] = useState<boolean>(false);
+  const [isGeneratingCartridge, setIsGeneratingCartridge] = useState<boolean>(false);
   const [selectedNodeSessions, setSelectedNodeSessions] = useState<SessionRecord[]>([]);
   const [statusNotice, setStatusNotice] = useState<AtlasStatusNotice | null>(null);
   const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus>(() => ({
@@ -945,16 +964,22 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   );
 
   /**
-   * Free-Form "Explore Topic" pathway:
-   * Embeds the arbitrary topic locally via the Web Worker (falling back cleanly if offline),
-   * computes its semantic distance from the visited center of mass via `topology.ts`,
-   * places it on the map, persists it, and routes it automatically to SCAFFOLD or FRONTIER.
+   * Free-Form "Explore related topic" pathway:
+   * Embeds the topic locally via the Web Worker (reusing a precomputed embedding if provided,
+   * or falling back cleanly if offline). When embeddings are ready and `forcePlace` is not set,
+   * checks semantic fit against every embedded node in the active graph: if even the single
+   * closest node is below the domain-fit threshold, returns a non-mutating nudge decision so
+   * the learner can spin up a dedicated Knowledge Space or force placement here anyway.
    */
   const exploreFreeformTopic = useCallback(
     async (
       rawTopic: string,
-      options?: { openChallenge?: boolean },
-    ): Promise<AddFreeformTopicResult | null> => {
+      options?: {
+        openChallenge?: boolean;
+        forcePlace?: boolean;
+        precomputedEmbedding?: number[];
+      },
+    ): Promise<ExploreFreeformTopicResult | null> => {
       const cleanLabel = rawTopic.trim();
       if (!cleanLabel) return null;
 
@@ -963,8 +988,12 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
       setIsExploringTopic(true);
       try {
-        let embedding: number[] | undefined;
-        if (embedder.isSupported) {
+        let embedding: number[] | undefined =
+          options?.precomputedEmbedding && options.precomputedEmbedding.length > 0
+            ? options.precomputedEmbedding
+            : undefined;
+
+        if (!embedding && embedder.isSupported) {
           try {
             const textToEmbed = buildNodeEmbeddingText({
               label: cleanLabel,
@@ -985,6 +1014,37 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           ? activeGraphRef.current
           : await store.getGraphForProfile(targetProfileId, targetGraphId);
         if (!baseGraph) return null;
+
+        const normalizedLabel = cleanLabel.toLowerCase();
+        const slugCandidate = normalizedLabel
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 48);
+        const alreadyExists = baseGraph.nodes.some(
+          (node) =>
+            node.label.trim().toLowerCase() === normalizedLabel ||
+            (slugCandidate.length > 0 && node.id === slugCandidate),
+        );
+
+        if (!alreadyExists && !options?.forcePlace && embedding && embedding.length > 0) {
+          const fit = assessTopicFitInGraph(baseGraph, embedding);
+          if (fit.isDistal) {
+            return {
+              needsSpaceDecision: true,
+              topic: cleanLabel,
+              activeGraphId: baseGraph.id,
+              activeGraphTitle: baseGraph.title,
+              embedding,
+              fit,
+              graph: baseGraph,
+              nodeId: '',
+              created: false,
+              semanticDistance:
+                fit.maxSimilarity !== null ? Number((1 - fit.maxSimilarity).toFixed(4)) : 1,
+              recommendedMode: 'FRONTIER',
+            };
+          }
+        }
 
         const result = addFreeformTopicToGraph(baseGraph, {
           label: cleanLabel,
@@ -1011,12 +1071,96 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           });
         }
 
-        return result;
+        return {
+          ...result,
+          needsSpaceDecision: false,
+        };
       } finally {
         setIsExploringTopic(false);
       }
     },
     [embedder, store],
+  );
+
+  /**
+   * Generates a brand-new 100% naive Knowledge Space cartridge via the Cartridge Curator
+   * (works in offline Mock mode and across all BYOK providers), saves it into the active
+   * profile's IndexedDB namespace with collision-safe IDs, and activates it on the canvas.
+   */
+  const createGeneratedCartridge = useCallback(
+    async (params: {
+      topic: string;
+      focusContext?: string;
+      audienceLevel: AudienceLevel;
+      nodeCount?: number;
+      providerId: ProviderId;
+      modelId?: string;
+      apiKey?: string | null;
+      signal?: AbortSignal;
+    }): Promise<KnowledgeGraph> => {
+      const targetProfile = activeProfileRef.current;
+      setIsGeneratingCartridge(true);
+      try {
+        const generated = await generateKnowledgeCartridge({
+          topic: params.topic,
+          focusContext: params.focusContext,
+          audienceLevel: params.audienceLevel,
+          nodeCount: params.nodeCount,
+          providerId: params.providerId,
+          modelId: params.modelId,
+          apiKey: params.apiKey,
+          signal: params.signal,
+        });
+
+        const existingGraphs = await store.listGraphsForProfile(targetProfile.profileId);
+        const existingIds = new Set(existingGraphs.map((g) => g.id));
+        let finalId = generated.id;
+        if (existingIds.has(finalId)) {
+          let suffix = 2;
+          while (existingIds.has(`${generated.id}_${suffix}`)) {
+            suffix += 1;
+          }
+          finalId = `${generated.id}_${suffix}`;
+        }
+
+        const finalGraph: KnowledgeGraph =
+          finalId === generated.id ? generated : { ...generated, id: finalId };
+
+        await store.saveGraphForProfile(targetProfile.profileId, finalGraph);
+
+        if (activeProfileIdRef.current !== targetProfile.profileId) {
+          return finalGraph;
+        }
+
+        setGraphs((prev) => [...prev, finalGraph]);
+        activeGraphRef.current = finalGraph;
+        setActiveGraphId(finalGraph.id);
+        setSelectedNodeId(null);
+        setIsChallengeOpen(false);
+        setIsPrimerOpen(false);
+
+        const updatedProfile = ProfileMetadataSchema.parse({
+          ...activeProfileRef.current,
+          activeGraphId: finalGraph.id,
+          updatedAt: new Date().toISOString(),
+        });
+        activeProfileRef.current = updatedProfile;
+        setProfiles((prev) =>
+          prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+        );
+        await store.saveProfile(updatedProfile);
+
+        setStatusNotice({
+          type: 'success',
+          message: `Created new Knowledge Space "${finalGraph.title}" (${finalGraph.nodes.length} naive concepts).`,
+        });
+
+        return finalGraph;
+      } finally {
+        setIsGeneratingCartridge(false);
+      }
+    },
+    [store],
   );
 
   const exportActiveCartridge = useCallback(() => {
@@ -1131,6 +1275,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     isHydrated,
     isExploringTopic,
     isSpawningBridge,
+    isGeneratingCartridge,
     embedderStatus,
     storageBackend: store.backend,
     statusNotice,
@@ -1159,6 +1304,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     removeNode,
     spawnBridgeToNode,
     exploreFreeformTopic,
+    createGeneratedCartridge,
     exportActiveCartridge,
     exportActiveCartridgeJson,
     importCartridgeFromJson,
