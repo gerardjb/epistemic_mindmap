@@ -480,7 +480,7 @@ export async function streamNodePrimer({
 
   const system = buildStreamingPrimerSystemPrompt(validatedContext);
   const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-  const providerOptions = buildProviderOptions(providerId);
+  const providerOptions = buildProviderOptions(providerId, modelId);
   const result = streamText({
     model,
     system,
@@ -862,7 +862,7 @@ export async function streamPrimerFollowUp({
   ];
 
   const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-  const providerOptions = buildProviderOptions(providerId);
+  const providerOptions = buildProviderOptions(providerId, modelId);
   const result = streamText({
     model,
     system,

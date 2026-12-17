@@ -69,9 +69,11 @@ export async function fetchAvailableModels({
     }
     const payload: unknown = await response.json();
     const rawList = isRecord(payload) && Array.isArray(payload.data) ? payload.data : [];
+    const openRouterExcludePattern = /(?:^|\/)(?:toolcall|embed|embedding|whisper|tts|moderation)/i;
     const parsed: DiscoveredModel[] = [];
     for (const item of rawList) {
       if (!isRecord(item) || typeof item.id !== 'string') continue;
+      if (openRouterExcludePattern.test(item.id)) continue;
       parsed.push({
         id: item.id,
         label: typeof item.name === 'string' && item.name.trim() ? item.name : item.id,

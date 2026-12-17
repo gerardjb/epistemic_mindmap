@@ -92,7 +92,7 @@ export async function streamTutorTurn({
         }));
 
   const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-  const providerOptions = buildProviderOptions(providerId);
+  const providerOptions = buildProviderOptions(providerId, modelId);
   const result = streamText({
     model,
     system,

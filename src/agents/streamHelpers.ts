@@ -1,15 +1,20 @@
 export const DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS = 45_000;
+export const DEFAULT_FIRST_VISIBLE_TOKEN_TIMEOUT_MS = 45_000;
 
 export class StreamTimeoutError extends Error {
   readonly timeoutMs: number;
+  readonly reason: 'inactivity' | 'reasoning_cap';
 
-  constructor(timeoutMs: number) {
+  constructor(timeoutMs: number, reason: 'inactivity' | 'reasoning_cap' = 'inactivity') {
     const secs = Math.max(1, Math.round(timeoutMs / 1000));
     super(
-      `The model did not respond within ${secs}s. Click Retry or switch to a faster model in Provider Settings.`,
+      reason === 'reasoning_cap'
+        ? `The model spent over ${secs}s reasoning internally without producing a visible reply. Click Retry or switch to a faster model in Provider Settings.`
+        : `The model did not respond within ${secs}s. Click Retry or switch to a faster model in Provider Settings.`,
     );
     this.name = 'StreamTimeoutError';
     this.timeoutMs = timeoutMs;
+    this.reason = reason;
   }
 }
 
@@ -24,40 +29,61 @@ export type StreamPartLike =
 export type LinkedStreamAbort = {
   signal: AbortSignal;
   resetTimer: () => void;
+  markVisibleText: () => void;
+  timeoutReason: () => 'inactivity' | 'reasoning_cap' | null;
   wasTimedOut: () => boolean;
   cleanup: () => void;
 };
 
 /**
- * Combines a caller-supplied `AbortSignal` with a sliding inactivity timer that resets
- * whenever text or reasoning chunks arrive from the upstream LLM stream.
+ * Combines a caller-supplied `AbortSignal` with:
+ * 1. A sliding `inactivityTimeoutMs` timer reset whenever text or reasoning chunks arrive.
+ * 2. A hard `firstVisibleTokenTimeoutMs` cap cleared only once the first visible `text-delta`
+ *    arrives, preventing reasoning models from looping in hidden thinking indefinitely.
  */
 export function createLinkedStreamAbort(
   callerSignal?: AbortSignal,
   inactivityTimeoutMs = DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
+  firstVisibleTokenTimeoutMs = DEFAULT_FIRST_VISIBLE_TOKEN_TIMEOUT_MS,
 ): LinkedStreamAbort {
   const controller = new AbortController();
-  let timedOut = false;
-  let timerId: ReturnType<typeof setTimeout> | undefined;
+  let timedOutReason: 'inactivity' | 'reasoning_cap' | null = null;
+  let inactivityTimerId: ReturnType<typeof setTimeout> | undefined;
+  let visibleTimerId: ReturnType<typeof setTimeout> | undefined;
+  let hasSeenVisibleText = false;
 
-  const clearTimer = () => {
-    if (timerId !== undefined) {
-      clearTimeout(timerId);
-      timerId = undefined;
+  const clearInactivityTimer = () => {
+    if (inactivityTimerId !== undefined) {
+      clearTimeout(inactivityTimerId);
+      inactivityTimerId = undefined;
+    }
+  };
+
+  const clearVisibleTimer = () => {
+    if (visibleTimerId !== undefined) {
+      clearTimeout(visibleTimerId);
+      visibleTimerId = undefined;
     }
   };
 
   const resetTimer = () => {
-    clearTimer();
+    clearInactivityTimer();
     if (inactivityTimeoutMs <= 0 || controller.signal.aborted) return;
-    timerId = setTimeout(() => {
-      timedOut = true;
-      controller.abort(new StreamTimeoutError(inactivityTimeoutMs));
+    inactivityTimerId = setTimeout(() => {
+      timedOutReason = 'inactivity';
+      clearVisibleTimer();
+      controller.abort(new StreamTimeoutError(inactivityTimeoutMs, 'inactivity'));
     }, inactivityTimeoutMs);
   };
 
+  const markVisibleText = () => {
+    hasSeenVisibleText = true;
+    clearVisibleTimer();
+  };
+
   const handleCallerAbort = () => {
-    clearTimer();
+    clearInactivityTimer();
+    clearVisibleTimer();
     controller.abort(callerSignal?.reason);
   };
 
@@ -71,12 +97,24 @@ export function createLinkedStreamAbort(
 
   resetTimer();
 
+  if (firstVisibleTokenTimeoutMs > 0 && !controller.signal.aborted && !hasSeenVisibleText) {
+    visibleTimerId = setTimeout(() => {
+      if (hasSeenVisibleText || controller.signal.aborted) return;
+      timedOutReason = 'reasoning_cap';
+      clearInactivityTimer();
+      controller.abort(new StreamTimeoutError(firstVisibleTokenTimeoutMs, 'reasoning_cap'));
+    }, firstVisibleTokenTimeoutMs);
+  }
+
   return {
     signal: controller.signal,
     resetTimer,
-    wasTimedOut: () => timedOut,
+    markVisibleText,
+    timeoutReason: () => timedOutReason,
+    wasTimedOut: () => timedOutReason !== null,
     cleanup: () => {
-      clearTimer();
+      clearInactivityTimer();
+      clearVisibleTimer();
       callerSignal?.removeEventListener('abort', handleCallerAbort);
     },
   };
@@ -136,6 +174,7 @@ export async function consumeFullTextStream(
         linkedAbort.resetTimer();
         const delta = (part as { type: 'text-delta'; text: string }).text;
         if (delta) {
+          linkedAbort.markVisibleText();
           fullText += delta;
           onToken?.(delta);
         }
@@ -155,16 +194,18 @@ export async function consumeFullTextStream(
       }
     }
   } catch (err) {
-    if (linkedAbort.wasTimedOut()) {
-      throw new StreamTimeoutError(inactivityTimeoutMs);
+    const reason = linkedAbort.timeoutReason();
+    if (reason) {
+      throw new StreamTimeoutError(inactivityTimeoutMs, reason);
     }
     throw err;
   } finally {
     linkedAbort.cleanup();
   }
 
-  if (linkedAbort.wasTimedOut()) {
-    throw new StreamTimeoutError(inactivityTimeoutMs);
+  const finalReason = linkedAbort.timeoutReason();
+  if (finalReason) {
+    throw new StreamTimeoutError(inactivityTimeoutMs, finalReason);
   }
 
   const visibleCleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();

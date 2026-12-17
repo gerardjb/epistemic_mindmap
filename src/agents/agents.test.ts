@@ -12,6 +12,7 @@ import {
   buildCartographerSystemPrompt,
   buildFrontierSystemPrompt,
   buildPrimerFollowUpSystemPrompt,
+  buildProviderOptions,
   buildReviewSystemPrompt,
   buildScaffoldSystemPrompt,
   buildStreamingPrimerSystemPrompt,
@@ -238,6 +239,8 @@ describe('Live provider model discovery (fetchAvailableModels)', () => {
           data: [
             { id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4' },
             { id: 'openai/gpt-4.1-mini', name: 'GPT-4.1 Mini' },
+            { id: 'scaledown/toolcall:free', name: 'Toolcall Only' },
+            { id: 'scaledown/toolcall-fast:free', name: 'Toolcall Fast Only' },
           ],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -449,6 +452,41 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
         inactivityTimeoutMs: 2000,
       }),
     ).rejects.toThrow(/exhausted its token budget/i);
+
+    // Hard cap on endless hidden reasoning-delta loop with zero visible text
+    const linked5 = createLinkedStreamAbort(undefined, 500, 60);
+    async function* endlessReasoningStream() {
+      while (!linked5.signal.aborted) {
+        yield { type: 'reasoning-delta', text: 'thinking...' };
+        await new Promise<void>((resolve, reject) => {
+          const id = setTimeout(resolve, 15);
+          linked5.signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(id);
+              reject(linked5.signal.reason);
+            },
+            { once: true },
+          );
+        });
+      }
+    }
+    await expect(
+      consumeFullTextStream(endlessReasoningStream(), {
+        linkedAbort: linked5,
+        inactivityTimeoutMs: 60,
+      }),
+    ).rejects.toThrow(/reasoning internally without producing a visible reply/i);
+
+    // Scoped OpenRouter reasoning effort options
+    expect(buildProviderOptions('openrouter', 'nvidia/nemotron-3.5-super-vl:free')).toEqual({
+      openrouter: { reasoning: { effort: 'low' } },
+    });
+    expect(buildProviderOptions('openrouter', 'openrouter/free')).toEqual({
+      openrouter: { reasoning: { effort: 'low' } },
+    });
+    expect(buildProviderOptions('openrouter', 'google/gemma-4-26b-a4b-it:free')).toBeUndefined();
+    expect(buildProviderOptions('openrouter', 'z-ai/glm-5.3:free')).toBeUndefined();
   });
 });
 

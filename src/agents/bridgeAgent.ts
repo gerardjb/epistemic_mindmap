@@ -304,7 +304,7 @@ export async function generateBridgeNodes(
         : '';
 
     try {
-      const providerOptions = buildProviderOptions(options.providerId);
+      const providerOptions = buildProviderOptions(options.providerId, options.modelId);
       if (!useJsonTextFallback) {
         const result = await generateText({
           model,

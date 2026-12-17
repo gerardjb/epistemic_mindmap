@@ -22,20 +22,27 @@ export function resolveOpenRouterReferer(): string {
   return 'https://epistemic-atlas.local';
 }
 
+const OPENROUTER_REASONING_MODEL_PATTERN =
+  /(?:reason|think|nemotron|flint|deepseek-r|qwq|openrouter\/free|\bo1\b|\bo3\b|\bo4\b)/i;
+
 /**
- * Keeps OpenRouter reasoning models (e.g., Nemotron, Flint, DeepSeek-R1) from spending
- * thousands of hidden thinking tokens before emitting visible text. Non-reasoning models
- * on OpenRouter ignore this field cleanly.
+ * Keeps OpenRouter reasoning models (e.g., Nemotron, Flint, DeepSeek-R1, `openrouter/free`)
+ * from spending thousands of hidden thinking tokens before emitting visible text, while
+ * omitting the `reasoning` field on standard non-reasoning chat models (e.g., Gemma 4, Llama)
+ * whose upstream endpoints may reject extra parameters.
  */
-export function buildProviderOptions(providerId: ProviderId) {
+export function buildProviderOptions(providerId: ProviderId, modelId?: string) {
   if (providerId === 'openrouter') {
-    return {
-      openrouter: {
-        reasoning: {
-          effort: 'low',
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openrouter.defaultModel;
+    if (OPENROUTER_REASONING_MODEL_PATTERN.test(resolvedModel)) {
+      return {
+        openrouter: {
+          reasoning: {
+            effort: 'low',
+          },
         },
-      },
-    };
+      };
+    }
   }
   return undefined;
 }
