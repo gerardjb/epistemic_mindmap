@@ -9,3 +9,4 @@ export * from './tutor';
 export * from './cartographer';
 export * from './bridgeAgent';
 export * from './primerAgent';
+export * from './streamHelpers';

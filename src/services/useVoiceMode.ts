@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatTextForSpeech, splitSpeechIntoChunks } from '../engine';
-
-export const VOICE_AUTO_READ_STORAGE_KEY = 'epistemic-atlas:voice-auto-read:v1';
 
 // Minimal structural types for standard + prefixed Web Speech Recognition
 export type BrowserSpeechRecognitionAlternative = {
@@ -53,32 +50,6 @@ function getSpeechRecognitionConstructor(): BrowserSpeechRecognitionConstructor 
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
-function getSpeechSynthesis(): SpeechSynthesis | null {
-  if (typeof window === 'undefined') return null;
-  if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-    return null;
-  }
-  return window.speechSynthesis;
-}
-
-function readAutoReadPreference(): boolean {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
-    return window.localStorage.getItem(VOICE_AUTO_READ_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function writeAutoReadPreference(enabled: boolean): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(VOICE_AUTO_READ_STORAGE_KEY, enabled ? 'true' : 'false');
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 function describeRecognitionError(code: string): string | null {
   switch (code) {
     case 'aborted':
@@ -102,44 +73,18 @@ export type StartListeningOptions = {
 };
 
 /**
- * Progressive-enhancement browser Web Speech API hook (zero backend, zero extra CSP domains).
- * Provides push-to-talk / toggle STT dictation and sentence-chunked TTS read-aloud with
- * automatic echo suppression, visibility-change teardown, and unmount cleanup.
+ * Progressive-enhancement browser Web Speech API microphone dictation hook
+ * (input-only, zero backend, zero extra CSP domains).
+ * Automatically aborts active recognition on tab hide (`visibilitychange`) or unmount.
  */
 export function useVoiceMode() {
   const isSttSupported = getSpeechRecognitionConstructor() !== null;
-  const isTtsSupported = getSpeechSynthesis() !== null;
 
   const [isListening, setIsListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
-  const [autoReadReplies, setAutoReadRepliesState] = useState<boolean>(() =>
-    readAutoReadPreference(),
-  );
 
   const recognitionRef = useRef<BrowserSpeechRecognitionInstance | null>(null);
-  const speechGenRef = useRef<number>(0);
-
-  const setAutoReadReplies = useCallback((enabled: boolean) => {
-    setAutoReadRepliesState(enabled);
-    writeAutoReadPreference(enabled);
-  }, []);
-
-  const stopSpeaking = useCallback(() => {
-    speechGenRef.current += 1;
-    const synth = getSpeechSynthesis();
-    if (synth) {
-      try {
-        synth.cancel();
-      } catch {
-        // Ignore browser synthesis cancel errors
-      }
-    }
-    setIsSpeaking(false);
-    setSpeakingKey(null);
-  }, []);
 
   const stopListening = useCallback(() => {
     const active = recognitionRef.current;
@@ -170,8 +115,6 @@ export function useVoiceMode() {
         return;
       }
 
-      // Echo suppression: stop any active tutor TTS before opening the mic
-      stopSpeaking();
       stopListening();
       setVoiceError(null);
 
@@ -230,87 +173,18 @@ export function useVoiceMode() {
         );
       }
     },
-    [stopListening, stopSpeaking],
+    [stopListening],
   );
-
-  const speakText = useCallback(
-    (rawMarkdown: string, key = 'default') => {
-      const synth = getSpeechSynthesis();
-      if (!synth) return;
-
-      // Echo suppression: close mic before speaking aloud
-      stopListening();
-      stopSpeaking();
-      setVoiceError(null);
-
-      const spoken = formatTextForSpeech(rawMarkdown);
-      const chunks = splitSpeechIntoChunks(spoken, 180);
-      if (chunks.length === 0) return;
-
-      const gen = speechGenRef.current;
-      setIsSpeaking(true);
-      setSpeakingKey(key);
-
-      const lang = (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
-
-      const speakChunkAt = (index: number) => {
-        if (speechGenRef.current !== gen) return;
-        const chunk = chunks[index];
-        if (!chunk) {
-          setIsSpeaking(false);
-          setSpeakingKey(null);
-          return;
-        }
-
-        const utterance = new SpeechSynthesisUtterance(chunk);
-        utterance.lang = lang;
-        utterance.rate = 1.02;
-
-        utterance.onend = () => {
-          if (speechGenRef.current !== gen) return;
-          if (index + 1 < chunks.length) {
-            speakChunkAt(index + 1);
-          } else {
-            setIsSpeaking(false);
-            setSpeakingKey(null);
-          }
-        };
-
-        utterance.onerror = () => {
-          if (speechGenRef.current !== gen) return;
-          setIsSpeaking(false);
-          setSpeakingKey(null);
-        };
-
-        try {
-          synth.speak(utterance);
-        } catch {
-          if (speechGenRef.current === gen) {
-            setIsSpeaking(false);
-            setSpeakingKey(null);
-          }
-        }
-      };
-
-      speakChunkAt(0);
-    },
-    [stopListening, stopSpeaking],
-  );
-
-  const stopAllVoice = useCallback(() => {
-    stopListening();
-    stopSpeaking();
-  }, [stopListening, stopSpeaking]);
 
   const clearVoiceError = useCallback(() => {
     setVoiceError(null);
   }, []);
 
-  // Security & battery hygiene: immediately stop mic/TTS if tab goes to background or component unmounts
+  // Security & battery hygiene: immediately stop mic if tab goes to background or component unmounts
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.hidden) {
-        stopAllVoice();
+        stopListening();
       }
     };
     if (typeof document !== 'undefined') {
@@ -320,25 +194,17 @@ export function useVoiceMode() {
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
-      stopAllVoice();
+      stopListening();
     };
-  }, [stopAllVoice]);
+  }, [stopListening]);
 
   return {
     isSttSupported,
-    isTtsSupported,
     isListening,
     interimTranscript,
     voiceError,
-    isSpeaking,
-    speakingKey,
-    autoReadReplies,
-    setAutoReadReplies,
     startListening,
     stopListening,
-    speakText,
-    stopSpeaking,
-    stopAllVoice,
     clearVoiceError,
   };
 }

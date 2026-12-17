@@ -16,7 +16,9 @@ import {
   buildScaffoldSystemPrompt,
   buildStreamingPrimerSystemPrompt,
   buildSystemPromptForMode,
+  consumeFullTextStream,
   createLanguageModel,
+  createLinkedStreamAbort,
   detectRequestedVisualType,
   evaluateSessionTranscript,
   extractAndParseBridgeProposal,
@@ -24,6 +26,7 @@ import {
   fetchAvailableModels,
   generateBridgeNodes,
   resolveOpenRouterReferer,
+  StreamTimeoutError,
   streamNodePrimer,
   streamPrimerFollowUp,
   streamTutorTurn,
@@ -390,6 +393,49 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
 
   it('resolves OpenRouter HTTP-Referer dynamically from the active browser origin', () => {
     expect(resolveOpenRouterReferer()).toBe('http://localhost');
+  });
+
+  it('consumes fullStream reasoning/text chunks, surfaces stream errors, and enforces inactivity timeout', async () => {
+    const reasoningChunks: string[] = [];
+    const tokens: string[] = [];
+
+    async function* reasoningAndTextStream() {
+      yield { type: 'reasoning-start' };
+      yield { type: 'reasoning-delta', text: 'hidden step 1' };
+      yield { type: 'text-delta', text: 'Visible ' };
+      yield { type: 'text-delta', text: 'answer.' };
+    }
+
+    const linked1 = createLinkedStreamAbort(undefined, 2000);
+    const text = await consumeFullTextStream(reasoningAndTextStream(), {
+      linkedAbort: linked1,
+      inactivityTimeoutMs: 2000,
+      onReasoningDelta: (c) => reasoningChunks.push(c),
+      onToken: (t) => tokens.push(t),
+    });
+
+    expect(text).toBe('Visible answer.');
+    expect(reasoningChunks).toEqual(['', 'hidden step 1']);
+    expect(tokens).toEqual(['Visible ', 'answer.']);
+
+    async function* errorStream() {
+      yield { type: 'error', error: new Error('Rate limited (429)') };
+    }
+    const linked2 = createLinkedStreamAbort(undefined, 2000);
+    await expect(
+      consumeFullTextStream(errorStream(), { linkedAbort: linked2, inactivityTimeoutMs: 2000 }),
+    ).rejects.toThrow('Rate limited (429)');
+
+    const linked3 = createLinkedStreamAbort(undefined, 40);
+    async function* stalledStream() {
+      await new Promise<void>((_, reject) => {
+        linked3.signal.addEventListener('abort', () => reject(linked3.signal.reason), { once: true });
+      });
+      yield { type: 'text-delta', text: 'never' };
+    }
+    await expect(
+      consumeFullTextStream(stalledStream(), { linkedAbort: linked3, inactivityTimeoutMs: 40 }),
+    ).rejects.toThrow(StreamTimeoutError);
   });
 });
 

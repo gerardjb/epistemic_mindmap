@@ -47,6 +47,7 @@ export function useChallengeSession({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streamingText, setStreamingText] = useState<string>('');
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
+  const [isModelReasoning, setIsModelReasoning] = useState<boolean>(false);
   const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isMissingKeyError, setIsMissingKeyError] = useState<boolean>(false);
@@ -68,6 +69,7 @@ export function useChallengeSession({
       abortRef.current = controller;
 
       setIsStreaming(true);
+      setIsModelReasoning(false);
       setStreamingText('');
       setError(null);
       setIsMissingKeyError(false);
@@ -81,8 +83,14 @@ export function useChallengeSession({
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
+          onReasoningDelta: () => {
+            if (!controller.signal.aborted) {
+              setIsModelReasoning(true);
+            }
+          },
           onToken: (chunk) => {
             if (!controller.signal.aborted) {
+              setIsModelReasoning(false);
               setStreamingText((prev) => prev + chunk);
             }
           },
@@ -108,6 +116,7 @@ export function useChallengeSession({
       } finally {
         if (!controller.signal.aborted) {
           setIsStreaming(false);
+          setIsModelReasoning(false);
         }
       }
     },
@@ -213,6 +222,20 @@ export function useChallengeSession({
     providerId,
   ]);
 
+  const cancelStreaming = useCallback(() => {
+    if (!isStreaming) return;
+    abortRef.current?.abort();
+    setIsStreaming(false);
+    setIsModelReasoning(false);
+    setStreamingText('');
+    setError('Response canceled. Click Retry or switch models in Provider Settings.');
+  }, [isStreaming]);
+
+  const retryLastTurn = useCallback(() => {
+    if (isStreaming || isEvaluating) return;
+    void runTutorTurn(frozenContextRef.current, messages);
+  }, [isEvaluating, isStreaming, messages, runTutorTurn]);
+
   const restartSession = useCallback(() => {
     setRestartNonce((prev) => prev + 1);
   }, []);
@@ -228,6 +251,7 @@ export function useChallengeSession({
     messages,
     streamingText,
     isStreaming,
+    isModelReasoning,
     isEvaluating,
     error,
     isMissingKeyError,
@@ -235,6 +259,8 @@ export function useChallengeSession({
     addedCandidateIds,
     userTurnCount,
     sendMessage,
+    cancelStreaming,
+    retryLastTurn,
     completeAndEvaluate,
     restartSession,
     markCandidateAdded,

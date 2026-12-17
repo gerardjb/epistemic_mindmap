@@ -43,6 +43,7 @@ export function usePrimer({
   const [primer, setPrimer] = useState<NodePrimer | null>(null);
   const [streamingBody, setStreamingBody] = useState<string>('');
   const [isStreaming, setIsStreaming] = useState<boolean>(true);
+  const [isModelReasoning, setIsModelReasoning] = useState<boolean>(false);
   const [followUps, setFollowUps] = useState<ChatMessage[]>([]);
   const [streamingFollowUp, setStreamingFollowUp] = useState<string>('');
   const [isFollowUpStreaming, setIsFollowUpStreaming] = useState<boolean>(false);
@@ -73,6 +74,7 @@ export function usePrimer({
     followUpsRef.current = [];
     setStreamingFollowUp('');
     setIsFollowUpStreaming(false);
+    setIsModelReasoning(false);
     setIsStreaming(true);
     setIsFromCache(false);
     setError(null);
@@ -86,8 +88,14 @@ export function usePrimer({
         apiKey,
         signal: controller.signal,
         mockChunkDelayMs,
+        onReasoningDelta: () => {
+          if (!controller.signal.aborted) {
+            setIsModelReasoning(true);
+          }
+        },
         onToken: (chunk) => {
           if (!controller.signal.aborted) {
+            setIsModelReasoning(false);
             setStreamingBody((prev) => prev + chunk);
           }
         },
@@ -113,6 +121,7 @@ export function usePrimer({
     } finally {
       if (!controller.signal.aborted) {
         setIsStreaming(false);
+        setIsModelReasoning(false);
       }
     }
   }, [apiKey, graphId, mockChunkDelayMs, modelId, persistence, profileId, providerId]);
@@ -138,6 +147,7 @@ export function usePrimer({
       setFollowUps(withUser);
       followUpsRef.current = withUser;
       setStreamingFollowUp('');
+      setIsModelReasoning(false);
       setIsFollowUpStreaming(true);
       setError(null);
       setIsMissingKeyError(false);
@@ -154,8 +164,14 @@ export function usePrimer({
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
+          onReasoningDelta: () => {
+            if (!controller.signal.aborted) {
+              setIsModelReasoning(true);
+            }
+          },
           onToken: (chunk) => {
             if (!controller.signal.aborted) {
+              setIsModelReasoning(false);
               setStreamingFollowUp((prev) => prev + chunk);
             }
           },
@@ -192,6 +208,7 @@ export function usePrimer({
       } finally {
         if (!controller.signal.aborted) {
           setIsFollowUpStreaming(false);
+          setIsModelReasoning(false);
         }
       }
     },
@@ -248,10 +265,21 @@ export function usePrimer({
     };
   }, [audienceLevel, generateFresh, graphId, persistence, profileId, targetNodeId]);
 
+  const cancelStreaming = useCallback(() => {
+    if (!isStreaming && !isFollowUpStreaming) return;
+    abortRef.current?.abort();
+    setIsStreaming(false);
+    setIsFollowUpStreaming(false);
+    setIsModelReasoning(false);
+    setStreamingFollowUp('');
+    setError('Stream canceled. Click Retry or switch models in Provider Settings.');
+  }, [isFollowUpStreaming, isStreaming]);
+
   return {
     primer,
     streamingBody,
     isStreaming,
+    isModelReasoning,
     followUps,
     streamingFollowUp,
     isFollowUpStreaming,
@@ -259,6 +287,7 @@ export function usePrimer({
     error,
     isMissingKeyError,
     regenerate: generateFresh,
+    cancelStreaming,
     askFollowUp,
   };
 }

@@ -18,6 +18,11 @@ import {
   windowChatHistory,
 } from './prompts';
 import { createLanguageModel } from './provider';
+import {
+  DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
+  consumeFullTextStream,
+  createLinkedStreamAbort,
+} from './streamHelpers';
 
 export type StreamNodePrimerOptions = {
   context: SessionContext;
@@ -26,6 +31,8 @@ export type StreamNodePrimerOptions = {
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
+  onReasoningDelta?: (chunk: string) => void;
+  inactivityTimeoutMs?: number;
   mockChunkDelayMs?: number;
 };
 
@@ -441,6 +448,8 @@ export async function streamNodePrimer({
   apiKey,
   signal,
   onToken,
+  onReasoningDelta,
+  inactivityTimeoutMs = DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
   mockChunkDelayMs,
 }: StreamNodePrimerOptions): Promise<NodePrimer> {
   const validatedContext = SessionContextSchema.parse(context);
@@ -470,20 +479,23 @@ export async function streamNodePrimer({
   });
 
   const system = buildStreamingPrimerSystemPrompt(validatedContext);
+  const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
   const result = streamText({
     model,
     system,
     prompt: `Write the concise anchored expository primer for "${validatedContext.targetNode.label}" now.`,
-    abortSignal: signal,
+    abortSignal: linkedAbort.signal,
     temperature: 0.45,
     maxOutputTokens: 1600,
+    maxRetries: 1,
   });
 
-  let fullText = '';
-  for await (const delta of result.textStream) {
-    fullText += delta;
-    onToken?.(delta);
-  }
+  const fullText = await consumeFullTextStream(result.fullStream, {
+    linkedAbort,
+    inactivityTimeoutMs,
+    onToken,
+    onReasoningDelta,
+  });
 
   const cleanedBody = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   if (!cleanedBody) {
@@ -788,6 +800,8 @@ export type StreamPrimerFollowUpOptions = {
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
+  onReasoningDelta?: (chunk: string) => void;
+  inactivityTimeoutMs?: number;
   mockChunkDelayMs?: number;
 };
 
@@ -806,6 +820,8 @@ export async function streamPrimerFollowUp({
   apiKey,
   signal,
   onToken,
+  onReasoningDelta,
+  inactivityTimeoutMs = DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
   mockChunkDelayMs,
 }: StreamPrimerFollowUpOptions): Promise<string> {
   const validatedContext = SessionContextSchema.parse(context);
@@ -843,20 +859,28 @@ export async function streamPrimerFollowUp({
     },
   ];
 
+  const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
   const result = streamText({
     model,
     system,
     messages: modelMessages,
-    abortSignal: signal,
+    abortSignal: linkedAbort.signal,
     temperature: 0.45,
     maxOutputTokens: 1200,
+    maxRetries: 1,
   });
 
-  let fullText = '';
-  for await (const delta of result.textStream) {
-    fullText += delta;
-    onToken?.(delta);
+  const fullText = await consumeFullTextStream(result.fullStream, {
+    linkedAbort,
+    inactivityTimeoutMs,
+    onToken,
+    onReasoningDelta,
+  });
+
+  const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!cleaned) {
+    throw new Error('Model returned an empty follow-up response.');
   }
 
-  return fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  return cleaned;
 }

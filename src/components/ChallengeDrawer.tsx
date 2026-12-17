@@ -16,8 +16,6 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -122,23 +120,14 @@ export function ChallengeDrawer({
   const [confidence, setConfidence] = useState<ConfidenceLevel | null>(null);
   const [addingCandidateId, setAddingCandidateId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
-  const lastSpokenMessageIdxRef = useRef<number>(-1);
 
   const {
     isSttSupported,
-    isTtsSupported,
     isListening,
     interimTranscript,
     voiceError,
-    isSpeaking,
-    speakingKey,
-    autoReadReplies,
-    setAutoReadReplies,
     startListening,
     stopListening,
-    speakText,
-    stopSpeaking,
-    stopAllVoice,
     clearVoiceError,
   } = useVoiceMode();
 
@@ -147,6 +136,7 @@ export function ChallengeDrawer({
     messages,
     streamingText,
     isStreaming,
+    isModelReasoning,
     isEvaluating,
     error,
     isMissingKeyError,
@@ -154,6 +144,8 @@ export function ChallengeDrawer({
     addedCandidateIds,
     userTurnCount,
     sendMessage,
+    cancelStreaming,
+    retryLastTurn,
     completeAndEvaluate,
     restartSession,
     markCandidateAdded,
@@ -171,24 +163,10 @@ export function ChallengeDrawer({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, streamingText, evaluation]);
 
-  // Reset voice state when switching target node or restarting a session
+  // Stop active mic when switching target node
   useEffect(() => {
-    lastSpokenMessageIdxRef.current = -1;
-    stopAllVoice();
-  }, [activeContext.targetNode.id, stopAllVoice]);
-
-  // Opt-in auto-read for newly completed assistant tutor turns
-  useEffect(() => {
-    if (!autoReadReplies || !isTtsSupported || isStreaming || messages.length === 0) {
-      return;
-    }
-    const lastIdx = messages.length - 1;
-    const lastMsg = messages[lastIdx];
-    if (lastMsg?.role === 'assistant' && lastSpokenMessageIdxRef.current !== lastIdx) {
-      lastSpokenMessageIdxRef.current = lastIdx;
-      speakText(lastMsg.content, `msg-${lastIdx}`);
-    }
-  }, [autoReadReplies, isStreaming, isTtsSupported, messages, speakText]);
+    stopListening();
+  }, [activeContext.targetNode.id, stopListening]);
 
   const modeStyle = MODE_STYLE[activeContext.sessionMode];
   const providerMeta = PROVIDER_CATALOG[providerId];
@@ -284,34 +262,10 @@ export function ChallengeDrawer({
           </div>
 
           <div className="flex items-center gap-1">
-            {isTtsSupported && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !autoReadReplies;
-                  setAutoReadReplies(next);
-                  if (!next) stopSpeaking();
-                }}
-                aria-pressed={autoReadReplies}
-                aria-label={autoReadReplies ? 'Disable auto-read tutor replies' : 'Enable auto-read tutor replies'}
-                title={autoReadReplies ? 'Auto-read voice ON (tap to mute)' : 'Auto-read voice OFF (tap to enable)'}
-                className={`rounded-lg p-2 transition ${
-                  autoReadReplies || isSpeaking
-                    ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-300 dark:hover:bg-indigo-500/30'
-                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                }`}
-              >
-                {autoReadReplies || isSpeaking ? (
-                  <Volume2 className="h-4 w-4" />
-                ) : (
-                  <VolumeX className="h-4 w-4" />
-                )}
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {
-                stopAllVoice();
+                stopListening();
                 restartSession();
               }}
               disabled={isStreaming || isEvaluating}
@@ -324,7 +278,7 @@ export function ChallengeDrawer({
             <button
               type="button"
               onClick={() => {
-                stopAllVoice();
+                stopListening();
                 onClose();
               }}
               className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
@@ -378,8 +332,6 @@ export function ChallengeDrawer({
       <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
         {messages.map((message, index) => {
           const isUser = message.role === 'user';
-          const msgKey = `msg-${index}`;
-          const isThisSpeaking = isSpeaking && speakingKey === msgKey;
           return (
             <div
               key={`${message.timestamp}-${index}`}
@@ -393,36 +345,13 @@ export function ChallengeDrawer({
                 }`}
               >
                 <div
-                  className={`mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold tracking-wider uppercase ${
+                  className={`mb-1 text-[10px] font-semibold tracking-wider uppercase ${
                     isUser
                       ? 'text-indigo-100/90'
                       : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  <span>{isUser ? 'You' : `${activeContext.sessionMode} Tutor`}</span>
-                  {!isUser && isTtsSupported && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        isThisSpeaking ? stopSpeaking() : speakText(message.content, msgKey)
-                      }
-                      aria-label={isThisSpeaking ? 'Stop reading aloud' : 'Read tutor reply aloud'}
-                      title={isThisSpeaking ? 'Stop reading' : 'Read aloud'}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium normal-case text-slate-500 transition hover:bg-slate-200/80 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                    >
-                      {isThisSpeaking ? (
-                        <>
-                          <Square className="h-2.5 w-2.5 fill-current text-rose-500" />
-                          <span>Stop</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 className="h-3 w-3" />
-                          <span>Listen</span>
-                        </>
-                      )}
-                    </button>
-                  )}
+                  {isUser ? 'You' : `${activeContext.sessionMode} Tutor`}
                 </div>
                 <RichMessageContent
                   content={message.content}
@@ -437,14 +366,33 @@ export function ChallengeDrawer({
         {isStreaming && (
           <div className="flex justify-start">
             <div className="max-w-[88%] rounded-2xl rounded-bl-sm border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-sm leading-relaxed text-slate-700 dark:border-indigo-500/30 dark:bg-indigo-950/30 dark:text-slate-200">
-              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-indigo-600 uppercase dark:text-indigo-300">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                <span>{activeContext.sessionMode} Tutor streaming...</span>
+              <div className="mb-1 flex items-center justify-between gap-3 text-[10px] font-semibold tracking-wider text-indigo-600 uppercase dark:text-indigo-300">
+                <span className="flex items-center gap-1.5">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>
+                    {isModelReasoning && !streamingText
+                      ? `${activeContext.sessionMode} Tutor reasoning...`
+                      : `${activeContext.sessionMode} Tutor streaming...`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={cancelStreaming}
+                  aria-label="Stop generating response"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold normal-case text-rose-600 transition hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-500/20"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  <span>Stop</span>
+                </button>
               </div>
               {streamingText ? (
                 <RichMessageContent content={streamingText} variant="assistant" />
               ) : (
-                <span className="text-slate-500 dark:text-slate-400">Thinking...</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {isModelReasoning
+                    ? 'Model is reasoning internally before replying...'
+                    : 'Thinking...'}
+                </span>
               )}
             </div>
           </div>
@@ -460,16 +408,31 @@ export function ChallengeDrawer({
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
               <div className="flex-1 space-y-2">
                 <p className="font-medium">{error}</p>
-                {isMissingKeyError && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isMissingKeyError && (
+                    <button
+                      type="button"
+                      onClick={retryLastTurn}
+                      disabled={isStreaming || isEvaluating}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-rose-700 disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Retry
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-rose-700"
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      isMissingKeyError
+                        ? 'bg-rose-600 text-white hover:bg-rose-700'
+                        : 'border border-rose-300 bg-white text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:bg-slate-900 dark:text-rose-200 dark:hover:bg-slate-800'
+                    }`}
                   >
                     <Settings2 className="h-3.5 w-3.5" />
-                    Configure Provider Settings
+                    {isMissingKeyError ? 'Configure Provider Settings' : 'Switch Model'}
                   </button>
-                )}
+                </div>
               </div>
             </div>
           </div>

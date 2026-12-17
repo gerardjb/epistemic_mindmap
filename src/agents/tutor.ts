@@ -11,6 +11,11 @@ import { windowChatHistory } from './prompts';
 import { createLanguageModel } from './provider';
 import { buildReviewSystemPrompt } from './reviewAgent';
 import { buildScaffoldSystemPrompt } from './scaffoldAgent';
+import {
+  DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
+  consumeFullTextStream,
+  createLinkedStreamAbort,
+} from './streamHelpers';
 
 export function buildSystemPromptForMode(context: SessionContext): string {
   const validated = SessionContextSchema.parse(context);
@@ -32,6 +37,8 @@ export type StreamTutorTurnOptions = {
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
+  onReasoningDelta?: (chunk: string) => void;
+  inactivityTimeoutMs?: number;
   mockChunkDelayMs?: number;
 };
 
@@ -48,6 +55,8 @@ export async function streamTutorTurn({
   apiKey,
   signal,
   onToken,
+  onReasoningDelta,
+  inactivityTimeoutMs = DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
   mockChunkDelayMs,
 }: StreamTutorTurnOptions): Promise<string> {
   const validatedContext = SessionContextSchema.parse(context);
@@ -82,19 +91,30 @@ export async function streamTutorTurn({
           content: msg.content,
         }));
 
+  const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
   const result = streamText({
     model,
     system,
     messages: modelMessages,
-    abortSignal: signal,
+    abortSignal: linkedAbort.signal,
     temperature: 0.6,
+    maxOutputTokens: 1000,
+    maxRetries: 1,
   });
 
-  let fullText = '';
-  for await (const delta of result.textStream) {
-    fullText += delta;
-    onToken?.(delta);
+  const fullText = await consumeFullTextStream(result.fullStream, {
+    linkedAbort,
+    inactivityTimeoutMs,
+    onToken,
+    onReasoningDelta,
+  });
+
+  const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!cleaned) {
+    throw new Error(
+      'Model returned an empty response. Click Retry or try a different model in Provider Settings.',
+    );
   }
 
-  return fullText.trim();
+  return cleaned;
 }
