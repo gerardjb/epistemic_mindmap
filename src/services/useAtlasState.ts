@@ -101,7 +101,13 @@ function buildFallbackInitialProfiles(): ProfileMetadata[] {
       cartridge.defaultAudienceLevel === 'youth_middle_high';
     return ProfileMetadataSchema.parse({
       profileId: isYouth ? `profile_kids_${idx}` : `profile_adult_${idx}`,
-      name: isYouth ? 'Kids' : idx === 0 ? 'Adult Technical' : `Learner ${idx + 1}`,
+      name: isYouth
+        ? 'Kids'
+        : cartridge.id === 'tunisia_history_culture'
+          ? 'Tunisia (Alpha 1)'
+          : idx === 0
+            ? 'Adult Technical'
+            : `Learner ${idx + 1}`,
       audienceLevel: cartridge.defaultAudienceLevel,
       socraticStrict: true,
       activeGraphId: cartridge.id,

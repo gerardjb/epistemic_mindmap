@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import rawStarterSeeds from '../data/starter-seeds.json';
+import rawTunisiaCartridge from '../data/tunisia-alpha1.cartridge.json';
 import {
   CURRENT_SCHEMA_VERSION,
   CartographerDiffSchema,
@@ -15,18 +16,20 @@ import {
 } from './index';
 
 describe('starter-seeds.json catalog', () => {
-  it('validates against StarterCatalogSchema with adult ML/AI and kids Algebra/World History cartridges', () => {
+  it('validates against StarterCatalogSchema with adult ML/AI, kids Algebra/World History, and naive Tunisia cartridges', () => {
     const catalog = StarterCatalogSchema.parse(rawStarterSeeds);
     expect(catalog.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(catalog.cartridges.length).toBe(2);
+    expect(catalog.cartridges.length).toBe(3);
 
     const totalNodes = catalog.cartridges.reduce((sum, c) => sum + c.nodes.length, 0);
-    expect(totalNodes).toBeGreaterThanOrEqual(20);
+    expect(totalNodes).toBeGreaterThanOrEqual(36);
 
     const mlAtlas = catalog.cartridges.find((c) => c.id === 'ml_ai_atlas');
     const kidsAtlas = catalog.cartridges.find((c) => c.id === 'kids_algebra_world_history');
+    const tunisiaAtlas = catalog.cartridges.find((c) => c.id === 'tunisia_history_culture');
     expect(mlAtlas).toBeDefined();
     expect(kidsAtlas).toBeDefined();
+    expect(tunisiaAtlas).toBeDefined();
 
     // Starter JSON should never ship raw 384-dim embedding arrays
     for (const cartridge of catalog.cartridges) {
@@ -38,6 +41,28 @@ describe('starter-seeds.json catalog', () => {
     const kidsDomains = new Set(kidsAtlas?.nodes.map((n) => n.domain));
     expect(kidsDomains.has('Algebra')).toBe(true);
     expect(kidsDomains.has('World History')).toBe(true);
+
+    // Alpha 1 Tunisia cartridge must be strictly initialized as a naive (all-UNVISITED) learning space
+    expect(tunisiaAtlas!.nodes.length).toBe(16);
+    expect(tunisiaAtlas!.edges.length).toBeGreaterThanOrEqual(20);
+    for (const node of tunisiaAtlas!.nodes) {
+      expect(node.status).toBe('UNVISITED');
+      expect(node.proficiency.score).toBe(0);
+      expect(node.proficiency.stabilityDays).toBe(0);
+      expect(node.proficiency.lastReviewed).toBeNull();
+      expect(node.proficiency.evidenceCount).toBe(0);
+      expect(node.proficiency.hasCausalExplanation).toBe(false);
+    }
+
+    const tunisiaDomains = new Set(tunisiaAtlas!.nodes.map((n) => n.domain));
+    expect(tunisiaDomains.has('History')).toBe(true);
+    expect(tunisiaDomains.has('Food & Cuisine')).toBe(true);
+    expect(tunisiaDomains.has('Geography')).toBe(true);
+
+    // Standalone portable Tunisia cartridge validates cleanly and matches the starter entry
+    const standaloneTunisia = GraphSchema.parse(rawTunisiaCartridge);
+    expect(standaloneTunisia.id).toBe('tunisia_history_culture');
+    expect(standaloneTunisia.nodes.length).toBe(tunisiaAtlas!.nodes.length);
   });
 });
 

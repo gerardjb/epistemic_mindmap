@@ -84,9 +84,12 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
     const store = createAtlasStore({ forceMemory: true });
     const seeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
 
-    expect(seeded.profiles).toHaveLength(2);
+    expect(seeded.profiles).toHaveLength(3);
     const adultProfile = seeded.profiles[0]!;
     const kidsProfile = seeded.profiles[1]!;
+    const tunisiaProfile = seeded.profiles[2]!;
+    expect(tunisiaProfile.name).toBe('Tunisia (Alpha 1)');
+    expect(tunisiaProfile.activeGraphId).toBe('tunisia_history_culture');
 
     // Save a modified graph with the SAME graph ID under both profiles to verify namespace isolation.
     const sharedGraphId = STARTER_CARTRIDGES[0]!.id;
@@ -110,7 +113,7 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
 
     // Re-running ensureSeededProfiles must NOT overwrite existing persisted progress.
     const reseeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
-    expect(reseeded.profiles).toHaveLength(2);
+    expect(reseeded.profiles).toHaveLength(3);
     const persistedAdult = await store.getGraphForProfile(adultProfile.profileId, sharedGraphId);
     expect(persistedAdult?.title).toBe('Adult Progress Copy');
   });

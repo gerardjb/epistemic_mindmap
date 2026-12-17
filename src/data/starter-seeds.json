@@ -604,6 +604,401 @@
           "weight": 0.42
         }
       ]
+    },
+    {
+      "schemaVersion": 1,
+      "id": "tunisia_history_culture",
+      "title": "Tunisia: History, Culture & Cuisine",
+      "description": "A naive starting atlas exploring Tunisia from Amazigh roots and ancient Carthage through Islamic Ifriqiya, modern independence, Mediterranean-to-Sahara geography, music, language, and culinary traditions.",
+      "defaultAudienceLevel": "adult_general",
+      "nodes": [
+        {
+          "id": "amazigh_berber_foundations",
+          "label": "Amazigh (Berber) Roots & Pre-Punic North Africa",
+          "summary": "Indigenous Maghreb communities, Tamazight linguistic heritage, and resilient mountain and oasis lifeways (such as Matmata and Tataouine) that form the enduring cultural bedrock of Tunisia.",
+          "domain": "History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "carthage_punic_mediterranean",
+          "label": "Carthage & the Punic Mediterranean",
+          "summary": "Founded by Phoenician seafarers around 814 BCE on the Gulf of Tunis, Carthage grew into a maritime commercial superpower rivaling Rome through the Punic Wars and Hannibal's campaigns.",
+          "domain": "History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "roman_el_jem_dougga_legacy",
+          "label": "Roman Africa: El Jem, Dougga & Mosaics",
+          "summary": "As the grain and olive-oil breadbasket of Rome (Africa Proconsularis), Tunisia saw monumental cities like Dougga, the massive El Jem amphitheater, and the world's richest collection of Roman mosaics now in the Bardo Museum.",
+          "domain": "History & Architecture",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "kairouan_islamic_ifriqiya",
+          "label": "Kairouan & Islamic Ifriqiya",
+          "summary": "Founded in 670 CE, Kairouan became the intellectual and spiritual center of medieval Ifriqiya under the Aghlabid, Zirid, and Hafsid dynasties, anchoring Maghrebi jurisprudence, science, and mosque architecture.",
+          "domain": "History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "ottoman_beylik_french_protectorate",
+          "label": "Ottoman Beylik & French Protectorate",
+          "summary": "From 1574 Ottoman incorporation and the Husainid Beys—who enacted the 1861 Constitution, the first written constitution in the Arab world—to the 1881 Treaty of Bardo establishing the French Protectorate.",
+          "domain": "History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "independence_bourguiba_jasmine_revolution",
+          "label": "Independence, Bourguiba & the 2011 Revolution",
+          "summary": "Tunisia's 1956 independence led by Habib Bourguiba introduced landmark family-law reforms (the 1956 Personal Status Code) and mass education, followed decades later by the 2010–2011 uprising that reshaped modern Tunisian politics.",
+          "domain": "History",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "tunisian_geography_coast_to_sahara",
+          "label": "Geography: Mediterranean Coast to the Sahara",
+          "summary": "Compact yet ecologically diverse, Tunisia spans the green Tell mountains and Cap Bon peninsula in the north, olive-covered Sahel plains along the central coast, the Chott el Djerid salt flats, and the Grand Erg Oriental Sahara in the south.",
+          "domain": "Geography",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "medinas_souks_ribats",
+          "label": "Medinas, Souks & Coastal Ribats",
+          "summary": "Walled historic medinas (Tunis, Sousse, Kairouan), guild-organized covered souks, defensive coastal ribats, courtyard houses, Andalusian tilework, and the blue-and-white cliffside village of Sidi Bou Said.",
+          "domain": "Architecture & Urban Life",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "harissa_tunisian_spice_palette",
+          "label": "Harissa & the Tunisian Spice Palette",
+          "summary": "Sun-dried Baklouti chili paste ground with garlic, caraway, coriander, and olive oil—recognized by UNESCO as Intangible Cultural Heritage—alongside tabil spice blends, capers, and preserved lemons.",
+          "domain": "Food & Cuisine",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "tunisian_couscous_semolina",
+          "label": "Couscous, Semolina & Communal Feasts",
+          "summary": "Hand-rolled durum wheat semolina steamed over aromatic tomato, harissa, fish, lamb, or vegetable broths—rooted in Amazigh culinary craft and central to Friday family tables and celebratory feasts.",
+          "domain": "Food & Cuisine",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "brik_lablabi_street_food",
+          "label": "Street Food: Brik, Lablabi & Fricassé",
+          "summary": "Crisp malsouka-pastry brik stuffed with egg, tuna, capers, and parsley; steaming cumin-and-harissa chickpea soup lablabi torn over crusty bread; and fried savory fricassé reflecting Mediterranean and Tunisian-Jewish fusion.",
+          "domain": "Food & Cuisine",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "olive_oil_dates_mint_tea_hospitality",
+          "label": "Olive Oil, Deglet Nour Dates & Mint Tea",
+          "summary": "Millennia-old Sahel olive groves making Tunisia a leading global olive oil producer, luminous southern oasis Deglet Nour dates, pine-nut green mint tea, and semolina-date makroudh pastries anchoring Tunisian hospitality.",
+          "domain": "Food & Cuisine",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "tunisian_darija_multilingualism",
+          "label": "Tunisian Darija & Multilingual Society",
+          "summary": "Everyday spoken Tunisian Arabic (Derja/Darija) blends Maghrebi Arabic grammar with Amazigh, French, Italian, Ottoman Turkish, and Maltese vocabulary, coexisting with Modern Standard Arabic and French across daily life.",
+          "domain": "Culture & Language",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "malouf_stambeli_tunisian_music",
+          "label": "Music & Arts: Malouf, Stambeli & Craft",
+          "summary": "Andalusian-descended classical Malouf ensembles, Sub-Saharan-rooted Stambeli trance and healing traditions, Nabeul glazed ceramics and Kairouan carpets, and Tunisia's influential contemporary cinema.",
+          "domain": "Culture & Arts",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "djerba_plural_heritage",
+          "label": "Djerba & Mediterranean Pluralism",
+          "summary": "The southern island of Djerba preserves a distinctive mosaic of Amazigh villages, whitewashed Ibadhi mosques, historic pottery workshops in Guellala, and the ancient El Ghriba synagogue of Tunisia's Jewish community.",
+          "domain": "Culture & Heritage",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        },
+        {
+          "id": "daily_life_cafes_hammam_customs",
+          "label": "Daily Life: Café Culture, Hammams & Etiquette",
+          "summary": "Social rhythms centered around neighborhood cafés, traditional steam hammams, lively evening promenades, Ramadan nights in the medina, and warm Mediterranean-Maghrebi hospitality norms.",
+          "domain": "Culture & Daily Life",
+          "status": "UNVISITED",
+          "proficiency": {
+            "score": 0,
+            "stabilityDays": 0,
+            "lastReviewed": null,
+            "evidenceCount": 0,
+            "hasCausalExplanation": false
+          },
+          "misconceptions": []
+        }
+      ],
+      "edges": [
+        {
+          "source": "amazigh_berber_foundations",
+          "target": "carthage_punic_mediterranean",
+          "relation": "prerequisite",
+          "weight": 0.78
+        },
+        {
+          "source": "carthage_punic_mediterranean",
+          "target": "roman_el_jem_dougga_legacy",
+          "relation": "extends",
+          "weight": 0.88
+        },
+        {
+          "source": "roman_el_jem_dougga_legacy",
+          "target": "kairouan_islamic_ifriqiya",
+          "relation": "extends",
+          "weight": 0.76
+        },
+        {
+          "source": "kairouan_islamic_ifriqiya",
+          "target": "ottoman_beylik_french_protectorate",
+          "relation": "extends",
+          "weight": 0.78
+        },
+        {
+          "source": "ottoman_beylik_french_protectorate",
+          "target": "independence_bourguiba_jasmine_revolution",
+          "relation": "prerequisite",
+          "weight": 0.86
+        },
+        {
+          "source": "tunisian_geography_coast_to_sahara",
+          "target": "carthage_punic_mediterranean",
+          "relation": "related",
+          "weight": 0.72
+        },
+        {
+          "source": "tunisian_geography_coast_to_sahara",
+          "target": "amazigh_berber_foundations",
+          "relation": "related",
+          "weight": 0.74
+        },
+        {
+          "source": "tunisian_geography_coast_to_sahara",
+          "target": "olive_oil_dates_mint_tea_hospitality",
+          "relation": "prerequisite",
+          "weight": 0.84
+        },
+        {
+          "source": "roman_el_jem_dougga_legacy",
+          "target": "olive_oil_dates_mint_tea_hospitality",
+          "relation": "related",
+          "weight": 0.7
+        },
+        {
+          "source": "kairouan_islamic_ifriqiya",
+          "target": "medinas_souks_ribats",
+          "relation": "extends",
+          "weight": 0.86
+        },
+        {
+          "source": "medinas_souks_ribats",
+          "target": "daily_life_cafes_hammam_customs",
+          "relation": "related",
+          "weight": 0.82
+        },
+        {
+          "source": "amazigh_berber_foundations",
+          "target": "tunisian_couscous_semolina",
+          "relation": "prerequisite",
+          "weight": 0.8
+        },
+        {
+          "source": "harissa_tunisian_spice_palette",
+          "target": "tunisian_couscous_semolina",
+          "relation": "related",
+          "weight": 0.84
+        },
+        {
+          "source": "harissa_tunisian_spice_palette",
+          "target": "brik_lablabi_street_food",
+          "relation": "related",
+          "weight": 0.85
+        },
+        {
+          "source": "olive_oil_dates_mint_tea_hospitality",
+          "target": "daily_life_cafes_hammam_customs",
+          "relation": "related",
+          "weight": 0.78
+        },
+        {
+          "source": "tunisian_couscous_semolina",
+          "target": "daily_life_cafes_hammam_customs",
+          "relation": "related",
+          "weight": 0.72
+        },
+        {
+          "source": "ottoman_beylik_french_protectorate",
+          "target": "tunisian_darija_multilingualism",
+          "relation": "related",
+          "weight": 0.8
+        },
+        {
+          "source": "amazigh_berber_foundations",
+          "target": "tunisian_darija_multilingualism",
+          "relation": "related",
+          "weight": 0.72
+        },
+        {
+          "source": "independence_bourguiba_jasmine_revolution",
+          "target": "tunisian_darija_multilingualism",
+          "relation": "related",
+          "weight": 0.68
+        },
+        {
+          "source": "medinas_souks_ribats",
+          "target": "malouf_stambeli_tunisian_music",
+          "relation": "related",
+          "weight": 0.76
+        },
+        {
+          "source": "kairouan_islamic_ifriqiya",
+          "target": "malouf_stambeli_tunisian_music",
+          "relation": "related",
+          "weight": 0.68
+        },
+        {
+          "source": "amazigh_berber_foundations",
+          "target": "djerba_plural_heritage",
+          "relation": "related",
+          "weight": 0.78
+        },
+        {
+          "source": "djerba_plural_heritage",
+          "target": "brik_lablabi_street_food",
+          "relation": "related",
+          "weight": 0.72
+        },
+        {
+          "source": "tunisian_geography_coast_to_sahara",
+          "target": "djerba_plural_heritage",
+          "relation": "related",
+          "weight": 0.74
+        }
+      ]
     }
   ]
 }

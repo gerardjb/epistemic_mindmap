@@ -145,7 +145,13 @@ function buildDefaultProfileForCartridge(
     cartridge.defaultAudienceLevel === 'youth_middle_high';
 
   const profileId = isYouth ? `profile_kids_${index}` : `profile_adult_${index}`;
-  const name = isYouth ? 'Kids' : index === 0 ? 'Adult Technical' : `Learner ${index + 1}`;
+  const name = isYouth
+    ? 'Kids'
+    : cartridge.id === 'tunisia_history_culture'
+      ? 'Tunisia (Alpha 1)'
+      : index === 0
+        ? 'Adult Technical'
+        : `Learner ${index + 1}`;
 
   return ProfileMetadataSchema.parse({
     profileId,

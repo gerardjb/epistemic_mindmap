@@ -284,18 +284,25 @@ describe('topology engine: cosine projection and mode routing', () => {
     expect(anchors[0]?.id).toBe('mastered_anchor');
   });
 
-  it('produces all visual categories (mastered, review due, scaffold, frontier) on starter cartridges', () => {
+  it('produces all visual categories on pre-seeded starter cartridges and all-FRONTIER on naive cartridges', () => {
     const catalog = StarterCatalogSchema.parse(rawStarterSeeds);
     const now = new Date('2026-12-10T15:00:00Z');
 
     for (const cartridge of catalog.cartridges) {
       const metrics = computeGraphMetrics(cartridge, now);
       const categories = new Set(Array.from(metrics.values()).map((m) => m.visualCategory));
+      const hasVisited = cartridge.nodes.some((n) => n.status === 'VISITED');
 
-      expect(categories.has('VISITED_MASTERED')).toBe(true);
-      expect(categories.has('VISITED_REVIEW_DUE')).toBe(true);
-      expect(categories.has('UNVISITED_SCAFFOLD')).toBe(true);
-      expect(categories.has('UNVISITED_FRONTIER')).toBe(true);
+      if (hasVisited) {
+        expect(categories.has('VISITED_MASTERED')).toBe(true);
+        expect(categories.has('VISITED_REVIEW_DUE')).toBe(true);
+        expect(categories.has('UNVISITED_SCAFFOLD')).toBe(true);
+        expect(categories.has('UNVISITED_FRONTIER')).toBe(true);
+      } else {
+        // Naive learning space (e.g., Tunisia alpha1): every node starts in FRONTIER mode
+        expect(categories.size).toBe(1);
+        expect(categories.has('UNVISITED_FRONTIER')).toBe(true);
+      }
     }
 
     expect(computeLinkDistancePx(0.9)).toBeLessThan(computeLinkDistancePx(0.3));
