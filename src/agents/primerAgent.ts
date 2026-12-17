@@ -17,7 +17,7 @@ import {
   formatTargetNodeBlock,
   windowChatHistory,
 } from './prompts';
-import { createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel } from './provider';
 import {
   DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
   consumeFullTextStream,
@@ -480,14 +480,16 @@ export async function streamNodePrimer({
 
   const system = buildStreamingPrimerSystemPrompt(validatedContext);
   const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+  const providerOptions = buildProviderOptions(providerId);
   const result = streamText({
     model,
     system,
     prompt: `Write the concise anchored expository primer for "${validatedContext.targetNode.label}" now.`,
     abortSignal: linkedAbort.signal,
     temperature: 0.45,
-    maxOutputTokens: 1600,
+    maxOutputTokens: 4096,
     maxRetries: 1,
+    ...(providerOptions ? { providerOptions } : {}),
   });
 
   const fullText = await consumeFullTextStream(result.fullStream, {
@@ -860,14 +862,16 @@ export async function streamPrimerFollowUp({
   ];
 
   const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+  const providerOptions = buildProviderOptions(providerId);
   const result = streamText({
     model,
     system,
     messages: modelMessages,
     abortSignal: linkedAbort.signal,
     temperature: 0.45,
-    maxOutputTokens: 1200,
+    maxOutputTokens: 4096,
     maxRetries: 1,
+    ...(providerOptions ? { providerOptions } : {}),
   });
 
   const fullText = await consumeFullTextStream(result.fullStream, {

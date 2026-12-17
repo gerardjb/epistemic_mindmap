@@ -17,6 +17,7 @@ export type StreamPartLike =
   | { type: 'text-delta'; text: string }
   | { type: 'reasoning-start' }
   | { type: 'reasoning-delta'; text: string }
+  | { type: 'finish'; finishReason?: string }
   | { type: 'error'; error: unknown }
   | { type: string };
 
@@ -103,6 +104,8 @@ export async function consumeFullTextStream(
   }: ConsumeFullStreamOptions,
 ): Promise<string> {
   let fullText = '';
+  let sawReasoning = false;
+  let finishReason: string | undefined;
 
   try {
     for await (const part of fullStream) {
@@ -115,12 +118,14 @@ export async function consumeFullTextStream(
       }
 
       if (part.type === 'reasoning-start') {
+        sawReasoning = true;
         linkedAbort.resetTimer();
         onReasoningDelta?.('');
         continue;
       }
 
       if (part.type === 'reasoning-delta') {
+        sawReasoning = true;
         linkedAbort.resetTimer();
         const delta = (part as { type: 'reasoning-delta'; text: string }).text;
         onReasoningDelta?.(delta);
@@ -133,6 +138,14 @@ export async function consumeFullTextStream(
         if (delta) {
           fullText += delta;
           onToken?.(delta);
+        }
+        continue;
+      }
+
+      if (part.type === 'finish') {
+        const reason = (part as { type: 'finish'; finishReason?: string }).finishReason;
+        if (typeof reason === 'string') {
+          finishReason = reason;
         }
         continue;
       }
@@ -152,6 +165,13 @@ export async function consumeFullTextStream(
 
   if (linkedAbort.wasTimedOut()) {
     throw new StreamTimeoutError(inactivityTimeoutMs);
+  }
+
+  const visibleCleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!visibleCleaned && sawReasoning && finishReason === 'length') {
+    throw new Error(
+      'The reasoning model exhausted its token budget thinking internally before replying. Click Retry or switch to a faster/non-reasoning model in Provider Settings.',
+    );
   }
 
   return fullText;

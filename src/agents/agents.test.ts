@@ -436,6 +436,19 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     await expect(
       consumeFullTextStream(stalledStream(), { linkedAbort: linked3, inactivityTimeoutMs: 40 }),
     ).rejects.toThrow(StreamTimeoutError);
+
+    async function* reasoningBudgetExhaustedStream() {
+      yield { type: 'reasoning-start' };
+      yield { type: 'reasoning-delta', text: 'still reasoning...' };
+      yield { type: 'finish', finishReason: 'length' };
+    }
+    const linked4 = createLinkedStreamAbort(undefined, 2000);
+    await expect(
+      consumeFullTextStream(reasoningBudgetExhaustedStream(), {
+        linkedAbort: linked4,
+        inactivityTimeoutMs: 2000,
+      }),
+    ).rejects.toThrow(/exhausted its token budget/i);
   });
 });
 

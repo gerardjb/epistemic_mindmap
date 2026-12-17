@@ -13,7 +13,7 @@ import {
   sanitizeTagBoundary,
   windowChatHistory,
 } from './prompts';
-import { createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel } from './provider';
 
 export function buildCartographerSystemPrompt(
   context: SessionContext,
@@ -241,6 +241,7 @@ export async function evaluateSessionTranscript({
         : '';
 
     try {
+      const providerOptions = buildProviderOptions(providerId);
       if (!useJsonTextFallback) {
         const result = await generateText({
           model,
@@ -249,6 +250,7 @@ export async function evaluateSessionTranscript({
           prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}":\n\n${transcriptText}${retryNote}`,
           abortSignal: signal,
           temperature: 0.2,
+          ...(providerOptions ? { providerOptions } : {}),
         });
 
         return CartographerDiffSchema.parse({
@@ -263,6 +265,8 @@ export async function evaluateSessionTranscript({
         prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}" and output ONLY valid JSON:\n\n${transcriptText}${retryNote}`,
         abortSignal: signal,
         temperature: 0.15,
+        maxOutputTokens: 4096,
+        ...(providerOptions ? { providerOptions } : {}),
       });
 
       return extractAndParseCartographerDiff(fallbackResult.text, validatedContext.targetNode.id);

@@ -12,7 +12,7 @@ import {
   UNTRUSTED_DATA_SECURITY_RULE,
   sanitizeTagBoundary,
 } from './prompts';
-import { createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel } from './provider';
 
 export type GenerateBridgeNodesOptions = {
   anchorNode: Pick<KnowledgeNode, 'id' | 'label' | 'summary' | 'domain'>;
@@ -304,6 +304,7 @@ export async function generateBridgeNodes(
         : '';
 
     try {
+      const providerOptions = buildProviderOptions(options.providerId);
       if (!useJsonTextFallback) {
         const result = await generateText({
           model,
@@ -312,6 +313,7 @@ export async function generateBridgeNodes(
           prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}".${retryNote}`,
           abortSignal: options.signal,
           temperature: 0.4,
+          ...(providerOptions ? { providerOptions } : {}),
         });
 
         return BridgePathProposalSchema.parse({
@@ -327,6 +329,8 @@ export async function generateBridgeNodes(
         prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}" and output ONLY valid JSON.${retryNote}`,
         abortSignal: options.signal,
         temperature: 0.3,
+        maxOutputTokens: 4096,
+        ...(providerOptions ? { providerOptions } : {}),
       });
 
       return extractAndParseBridgeProposal(

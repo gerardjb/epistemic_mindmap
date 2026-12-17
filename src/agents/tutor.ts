@@ -8,7 +8,7 @@ import {
 import { buildFrontierSystemPrompt } from './frontierAgent';
 import { generateMockTutorResponse, streamMockText } from './mockAgent';
 import { windowChatHistory } from './prompts';
-import { createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel } from './provider';
 import { buildReviewSystemPrompt } from './reviewAgent';
 import { buildScaffoldSystemPrompt } from './scaffoldAgent';
 import {
@@ -92,14 +92,16 @@ export async function streamTutorTurn({
         }));
 
   const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+  const providerOptions = buildProviderOptions(providerId);
   const result = streamText({
     model,
     system,
     messages: modelMessages,
     abortSignal: linkedAbort.signal,
     temperature: 0.6,
-    maxOutputTokens: 1000,
+    maxOutputTokens: 4096,
     maxRetries: 1,
+    ...(providerOptions ? { providerOptions } : {}),
   });
 
   const fullText = await consumeFullTextStream(result.fullStream, {

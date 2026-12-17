@@ -23,6 +23,24 @@ export function resolveOpenRouterReferer(): string {
 }
 
 /**
+ * Keeps OpenRouter reasoning models (e.g., Nemotron, Flint, DeepSeek-R1) from spending
+ * thousands of hidden thinking tokens before emitting visible text. Non-reasoning models
+ * on OpenRouter ignore this field cleanly.
+ */
+export function buildProviderOptions(providerId: ProviderId) {
+  if (providerId === 'openrouter') {
+    return {
+      openrouter: {
+        reasoning: {
+          effort: 'low',
+        },
+      },
+    };
+  }
+  return undefined;
+}
+
+/**
  * Required by Anthropic's API when calling directly from a browser SPA with BYOK.
  */
 export const ANTHROPIC_BROWSER_HEADERS = {
