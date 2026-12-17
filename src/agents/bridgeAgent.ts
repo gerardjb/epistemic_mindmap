@@ -291,7 +291,9 @@ export async function generateBridgeNodes(
   const system = buildBridgeSystemPrompt(options);
   const totalAttempts = Math.max(1, (options.maxRetries ?? 2) + 1);
   let lastError: unknown;
-  let useJsonTextFallback = false;
+  // Start directly on the single-call raw-JSON + Zod extractor path on OpenRouter
+  // so `:free` / `openrouter/free` models don't waste an attempt on unsupported json_schema.
+  let useJsonTextFallback = options.providerId === 'openrouter';
 
   for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
     const retryNote =

@@ -73,6 +73,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
     requiresApiKey: true,
     defaultModel: DEFAULT_PROVIDER_MODELS.openrouter,
     suggestedModels: [
+      'openrouter/free',
       'anthropic/claude-sonnet-4',
       'openai/gpt-4.1-mini',
       'google/gemini-2.5-flash',

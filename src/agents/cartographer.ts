@@ -227,7 +227,10 @@ export async function evaluateSessionTranscript({
   const transcriptText = formatTranscriptForCartographer(messages);
   const totalAttempts = Math.max(1, maxRetries + 1);
   let lastError: unknown;
-  let useJsonTextFallback = false;
+  // OpenRouter's OpenAI-compatible adapter does not guarantee native json_schema support
+  // (especially across `:free` and `openrouter/free` models), so start directly on the
+  // single-call raw-JSON + strict Zod extractor path to avoid a wasted failed attempt.
+  let useJsonTextFallback = providerId === 'openrouter';
 
   for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
     const retryNote =
