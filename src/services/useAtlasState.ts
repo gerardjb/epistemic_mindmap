@@ -21,6 +21,7 @@ import {
   mergeNodeEmbeddingsIntoGraph,
   needsReview,
   removeNodeFromGraph,
+  selectCrossSpaceAnchors,
   type AddBridgePathResult,
   type AddFreeformTopicResult,
   type AddPrerequisiteChainResult,
@@ -32,6 +33,7 @@ import {
   type TopicGraphFitAssessment,
 } from '../engine';
 import {
+  GraphSchema,
   ProfileMetadataSchema,
   SessionContextSchema,
   SessionRecordSchema,
@@ -53,9 +55,12 @@ import {
 } from '../schema';
 import {
   downloadCartridgeFile,
+  downloadProfileBackupFile,
   exportCartridgeJson,
+  exportProfileBackupJson,
   getDefaultAtlasStore,
   importCartridgeJson,
+  parseProfileBackupJson,
   resolveDefaultCartridgeId,
   setStoredActiveProfileId,
   type AtlasPersistenceStore,
@@ -533,6 +538,18 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
   const selectedSessionContext = useMemo<SessionContext | null>(() => {
     if (!selectedNode || !selectedMetrics) return null;
+    const localAnchors = selectedMetrics.anchorNodes;
+    const crossSpaceAnchors = activeProfile.crossSpaceAnchorsEnabled
+      ? selectCrossSpaceAnchors(
+          selectedNode,
+          activeGraph,
+          graphs,
+          activeSpaceLinks,
+          Math.max(0, Math.min(2, 4 - localAnchors.length)),
+        )
+      : [];
+    const combinedAnchors = [...localAnchors, ...crossSpaceAnchors].slice(0, 4);
+
     return SessionContextSchema.parse({
       targetNode: {
         id: selectedNode.id,
@@ -543,7 +560,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         retentionProbability: selectedMetrics.retentionProbability,
         existingMisconceptions: selectedNode.misconceptions,
       },
-      anchorNodes: selectedMetrics.anchorNodes,
+      anchorNodes: combinedAnchors,
       sessionMode: selectedMetrics.recommendedMode,
       pedagogicalConstraints: {
         audienceLevel: activeProfile.audienceLevel,
@@ -551,7 +568,16 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         maxTurnsBeforeDiagnostic: 4,
       },
     });
-  }, [activeProfile.audienceLevel, activeProfile.socraticStrict, selectedMetrics, selectedNode]);
+  }, [
+    activeGraph,
+    activeProfile.audienceLevel,
+    activeProfile.crossSpaceAnchorsEnabled,
+    activeProfile.socraticStrict,
+    activeSpaceLinks,
+    graphs,
+    selectedMetrics,
+    selectedNode,
+  ]);
 
   // Load recent persisted session evidence for the currently selected node.
   useEffect(() => {
@@ -788,6 +814,61 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       await store.saveProfile(updatedProfile);
     },
     [store],
+  );
+
+  const setCrossSpaceAnchorsEnabled = useCallback(
+    async (enabled: boolean) => {
+      const updatedProfile = ProfileMetadataSchema.parse({
+        ...activeProfileRef.current,
+        crossSpaceAnchorsEnabled: enabled,
+        updatedAt: new Date().toISOString(),
+      });
+      activeProfileRef.current = updatedProfile;
+      setProfiles((prev) =>
+        prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+      );
+      await store.saveProfile(updatedProfile);
+    },
+    [store],
+  );
+
+  const updateCartridgeMetadata = useCallback(
+    async (
+      graphId: string,
+      updates: { title: string; description?: string },
+    ): Promise<KnowledgeGraph | null> => {
+      const cleanTitle = updates.title.trim();
+      if (!cleanTitle) return null;
+
+      const targetProfileId = activeProfileRef.current.profileId;
+      const existing = graphs.find((g) => g.id === graphId);
+      if (!existing) return null;
+
+      const updatedGraph = GraphSchema.parse({
+        ...existing,
+        title: cleanTitle.slice(0, 120),
+        description:
+          updates.description !== undefined
+            ? updates.description.trim().slice(0, 500)
+            : existing.description,
+      });
+
+      await store.saveGraphForProfile(targetProfileId, updatedGraph);
+      if (activeProfileIdRef.current !== targetProfileId) {
+        return updatedGraph;
+      }
+
+      if (activeGraphRef.current.id === updatedGraph.id) {
+        activeGraphRef.current = updatedGraph;
+      }
+      setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
+      setStatusNotice({
+        type: 'success',
+        message: `Updated Knowledge Space "${updatedGraph.title}".`,
+      });
+      return updatedGraph;
+    },
+    [graphs, store],
   );
 
   const createProfile = useCallback(
@@ -1447,6 +1528,141 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     return exportCartridgeJson(activeGraphRef.current);
   }, []);
 
+  /**
+   * Builds a portable full-profile `.profile.json` backup containing all spaces,
+   * spaceLinks, session history, and cached primers (embeddings stripped, zero API keys).
+   */
+  const exportActiveProfileBackupJson = useCallback(async (): Promise<string> => {
+    const profile = activeProfileRef.current;
+    const [profileGraphs, profileLinks, profileSessions, profilePrimers] = await Promise.all([
+      store.listGraphsForProfile(profile.profileId),
+      store.listSpaceLinksForProfile(profile.profileId),
+      store.listSessionsForProfile(profile.profileId),
+      store.listPrimersForProfile(profile.profileId),
+    ]);
+
+    return exportProfileBackupJson({
+      profile,
+      graphs: profileGraphs.length > 0 ? profileGraphs : graphs,
+      spaceLinks: profileLinks,
+      sessions: profileSessions,
+      primers: profilePrimers,
+    });
+  }, [graphs, store]);
+
+  const downloadActiveProfileBackup = useCallback(async (): Promise<void> => {
+    const profile = activeProfileRef.current;
+    const json = await exportActiveProfileBackupJson();
+    downloadProfileBackupFile(profile.name, json);
+    setStatusNotice({
+      type: 'success',
+      message: `Exported full backup for profile "${profile.name}" (all spaces, links & history; embeddings stripped, no API keys).`,
+    });
+  }, [exportActiveProfileBackupJson]);
+
+  /**
+   * Restores a `.profile.json` backup into a brand-new isolated local profile so
+   * existing local profiles are never overwritten.
+   */
+  const importProfileBackupFromJson = useCallback(
+    async (rawJson: string): Promise<ProfileMetadata> => {
+      const bundle = parseProfileBackupJson(rawJson);
+      const nowIso = new Date().toISOString();
+
+      const existingProfiles = await store.listProfiles();
+      const existingNames = new Set(existingProfiles.map((p) => p.name.trim().toLowerCase()));
+      let finalName = bundle.profile.name.trim();
+      if (existingNames.has(finalName.toLowerCase())) {
+        let candidate = `${finalName} (Restored)`;
+        let suffix = 2;
+        while (existingNames.has(candidate.toLowerCase())) {
+          candidate = `${finalName} (Restored ${suffix})`;
+          suffix += 1;
+        }
+        finalName = candidate;
+      }
+
+      const slug = finalName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 20) || 'restored';
+      const newProfileId = `profile_${slug}_${Date.now().toString(36)}_${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
+
+      const targetActiveGraphId = bundle.graphs.some((g) => g.id === bundle.profile.activeGraphId)
+        ? bundle.profile.activeGraphId
+        : bundle.graphs[0]!.id;
+
+      const newProfile = ProfileMetadataSchema.parse({
+        profileId: newProfileId,
+        name: finalName,
+        audienceLevel: bundle.profile.audienceLevel,
+        socraticStrict: bundle.profile.socraticStrict,
+        crossSpaceAnchorsEnabled: bundle.profile.crossSpaceAnchorsEnabled,
+        activeGraphId: targetActiveGraphId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      await store.saveProfile(newProfile);
+
+      for (const graph of bundle.graphs) {
+        await store.saveGraphForProfile(newProfileId, graph);
+      }
+
+      const restoredLinks: SpaceLink[] = [];
+      for (let i = 0; i < bundle.spaceLinks.length; i += 1) {
+        const link = bundle.spaceLinks[i]!;
+        const remappedLink = SpaceLinkSchema.parse({
+          ...link,
+          id: `slink_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+          profileId: newProfileId,
+        });
+        await store.saveSpaceLink(remappedLink);
+        restoredLinks.push(remappedLink);
+      }
+
+      for (let i = 0; i < bundle.sessions.length; i += 1) {
+        const session = bundle.sessions[i]!;
+        const remappedSession = SessionRecordSchema.parse({
+          ...session,
+          id: `sess_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+          profileId: newProfileId,
+        });
+        await store.saveSessionRecord(remappedSession);
+      }
+
+      for (const entry of bundle.primers) {
+        await store.savePrimerForNode(newProfileId, entry.graphId, entry.primer);
+      }
+
+      setProfiles((prev) => [...prev, newProfile]);
+      setActiveProfileId(newProfileId);
+      activeProfileIdRef.current = newProfileId;
+      activeProfileRef.current = newProfile;
+      setStoredActiveProfileId(newProfileId);
+      setGraphs(bundle.graphs);
+      setSpaceLinks(restoredLinks);
+      const nextActiveGraph =
+        bundle.graphs.find((g) => g.id === targetActiveGraphId) ?? bundle.graphs[0]!;
+      activeGraphRef.current = nextActiveGraph;
+      setActiveGraphId(nextActiveGraph.id);
+      setSelectedNodeId(null);
+      setIsChallengeOpen(false);
+      setIsPrimerOpen(false);
+
+      setStatusNotice({
+        type: 'success',
+        message: `Restored profile "${finalName}" (${bundle.graphs.length} space${
+          bundle.graphs.length === 1 ? '' : 's'
+        }, ${restoredLinks.length} link${restoredLinks.length === 1 ? '' : 's'}, ${
+          bundle.sessions.length
+        } session${bundle.sessions.length === 1 ? '' : 's'}).`,
+      });
+
+      return newProfile;
+    },
+    [store],
+  );
+
   const importCartridgeFromJson = useCallback(
     async (rawJson: string): Promise<KnowledgeGraph> => {
       const targetProfile = activeProfileRef.current;
@@ -1545,6 +1761,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     selectedSessionContext,
     selectedNodeSessions,
     socraticStrict: activeProfile.socraticStrict,
+    crossSpaceAnchorsEnabled: activeProfile.crossSpaceAnchorsEnabled,
     isChallengeOpen,
     isPrimerOpen,
     isHydrated,
@@ -1556,6 +1773,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     statusNotice,
     clearStatusNotice,
     setSocraticStrict,
+    setCrossSpaceAnchorsEnabled,
     selectProfile,
     createProfile,
     deleteProfile,
@@ -1563,6 +1781,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     loadStarterCartridgeIntoProfile,
     resetActiveGraphToStarter,
     selectCartridge,
+    updateCartridgeMetadata,
     deleteCartridge,
     linkSpaces,
     unlinkSpaces,
@@ -1586,6 +1805,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     createGeneratedCartridge,
     exportActiveCartridge,
     exportActiveCartridgeJson,
+    exportActiveProfileBackupJson,
+    downloadActiveProfileBackup,
     importCartridgeFromJson,
+    importProfileBackupFromJson,
   };
 }

@@ -6,6 +6,7 @@ import {
   FolderPlus,
   Layers,
   Link2,
+  Pencil,
   Plus,
   Trash2,
   Unlink,
@@ -25,6 +26,10 @@ export type SpaceSwitcherProps = {
   graphSummaries: Map<string, GraphSpaceSummary>;
   spaceLinks: SpaceLink[];
   onSelectGraph: (graphId: string, options?: { selectNodeId?: string | null }) => Promise<void>;
+  onRenameGraph?: (
+    graphId: string,
+    updates: { title: string; description?: string },
+  ) => Promise<unknown>;
   onDeleteGraph?: (graphId: string) => Promise<unknown>;
   onLinkSpaces: (input: {
     sourceGraphId: string;
@@ -41,6 +46,7 @@ export function SpaceSwitcher({
   graphSummaries,
   spaceLinks,
   onSelectGraph,
+  onRenameGraph,
   onDeleteGraph,
   onLinkSpaces,
   onUnlinkSpaces,
@@ -49,6 +55,9 @@ export function SpaceSwitcher({
   const [isOpen, setIsOpen] = useState(false);
   const [isAddingLink, setIsAddingLink] = useState(false);
   const [confirmDeleteGraphId, setConfirmDeleteGraphId] = useState<string | null>(null);
+  const [editingGraphId, setEditingGraphId] = useState<string | null>(null);
+  const [editTitleDraft, setEditTitleDraft] = useState('');
+  const [editDescDraft, setEditDescDraft] = useState('');
   const [targetLinkGraphId, setTargetLinkGraphId] = useState('');
   const [linkRelation, setLinkRelation] = useState<SpaceLinkRelation>('prerequisite');
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -62,6 +71,7 @@ export function SpaceSwitcher({
         setIsOpen(false);
         setIsAddingLink(false);
         setConfirmDeleteGraphId(null);
+        setEditingGraphId(null);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -69,6 +79,7 @@ export function SpaceSwitcher({
         setIsOpen(false);
         setIsAddingLink(false);
         setConfirmDeleteGraphId(null);
+        setEditingGraphId(null);
       }
     };
     window.addEventListener('mousedown', handleClickOutside);
@@ -170,7 +181,60 @@ export function SpaceSwitcher({
               const isActive = graph.id === activeGraph.id;
               const linkCaption = describeLinkForGraph(graph.id);
               const isConfirmingDelete = confirmDeleteGraphId === graph.id;
+              const isEditing = editingGraphId === graph.id;
               const canDelete = Boolean(onDeleteGraph && graphs.length > 1);
+              if (isEditing && onRenameGraph) {
+                return (
+                  <form
+                    key={graph.id}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!editTitleDraft.trim()) return;
+                      void onRenameGraph(graph.id, {
+                        title: editTitleDraft.trim(),
+                        description: editDescDraft,
+                      }).then(() => setEditingGraphId(null));
+                    }}
+                    className="space-y-1.5 bg-indigo-50/70 px-3.5 py-2.5 dark:bg-indigo-950/35"
+                  >
+                    <input
+                      type="text"
+                      value={editTitleDraft}
+                      onChange={(event) => setEditTitleDraft(event.target.value)}
+                      maxLength={120}
+                      required
+                      aria-label="Edit space title"
+                      placeholder="Space title"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-base text-slate-900 focus:border-indigo-500 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={editDescDraft}
+                      onChange={(event) => setEditDescDraft(event.target.value)}
+                      maxLength={500}
+                      aria-label="Edit space description"
+                      placeholder="Short description (optional)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-base text-slate-700 focus:border-indigo-500 focus:outline-none sm:text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    />
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingGraphId(null)}
+                        className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!editTitleDraft.trim()}
+                        className="rounded-md bg-indigo-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                );
+              }
               return (
                 <div
                   key={graph.id}
@@ -187,6 +251,7 @@ export function SpaceSwitcher({
                       setIsOpen(false);
                       setIsAddingLink(false);
                       setConfirmDeleteGraphId(null);
+                      setEditingGraphId(null);
                       void onSelectGraph(graph.id);
                     }}
                     className="flex min-w-0 flex-1 items-start justify-between gap-2 text-left"
@@ -234,8 +299,8 @@ export function SpaceSwitcher({
                     )}
                   </button>
 
-                  {canDelete && (
-                    <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                  {(onRenameGraph || canDelete) && (
+                    <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
                       {isConfirmingDelete ? (
                         <>
                           <button
@@ -257,15 +322,35 @@ export function SpaceSwitcher({
                           </button>
                         </>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteGraphId(graph.id)}
-                          aria-label={`Remove knowledge space ${graph.title}`}
-                          title={`Remove "${graph.title}"`}
-                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                        <>
+                          {onRenameGraph && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteGraphId(null);
+                                setEditingGraphId(graph.id);
+                                setEditTitleDraft(graph.title);
+                                setEditDescDraft(graph.description);
+                              }}
+                              aria-label={`Rename knowledge space ${graph.title}`}
+                              title={`Rename "${graph.title}"`}
+                              className="rounded p-1 text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteGraphId(graph.id)}
+                              aria-label={`Remove knowledge space ${graph.title}`}
+                              title={`Remove "${graph.title}"`}
+                              className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   )}

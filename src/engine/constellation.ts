@@ -1,4 +1,11 @@
-import type { AudienceLevel, KnowledgeGraph, SpaceLink, SpaceLinkRelation } from '../schema';
+import type {
+  AnchorNodeContext,
+  AudienceLevel,
+  KnowledgeGraph,
+  KnowledgeNode,
+  SpaceLink,
+  SpaceLinkRelation,
+} from '../schema';
 import { isMastered, needsReview } from './mastery';
 import { cosineSimilarity } from './topology';
 
@@ -227,4 +234,89 @@ export function buildSpaceConstellation(
     explicitLinkCount,
     semanticLinkCount,
   };
+}
+
+/**
+ * Pure deterministic selector that borrows top visited/mastered anchor concepts from
+ * EXPLICITLY LINKED prerequisite/remediation spaces (`sourceGraph -> activeGraph`).
+ *
+ * Never pulls from unrelated spaces (preventing cross-domain analogy bleed), and prefers
+ * links specifically anchored to `targetNode.id`, semantic similarity (when embeddings share
+ * dimensions), and mastery score.
+ */
+export function selectCrossSpaceAnchors(
+  targetNode: KnowledgeNode,
+  activeGraph: KnowledgeGraph,
+  graphs: readonly KnowledgeGraph[],
+  spaceLinks: readonly SpaceLink[],
+  maxCrossAnchors = 2,
+): AnchorNodeContext[] {
+  if (maxCrossAnchors <= 0) return [];
+
+  const incomingLinks = spaceLinks.filter(
+    (link) =>
+      link.targetGraphId === activeGraph.id &&
+      link.sourceGraphId !== activeGraph.id &&
+      (link.relation === 'remediates' || link.relation === 'prerequisite'),
+  );
+  if (incomingLinks.length === 0) return [];
+
+  const graphById = new Map<string, KnowledgeGraph>();
+  for (const g of graphs) {
+    graphById.set(g.id, g);
+  }
+
+  const targetEmbedding =
+    Array.isArray(targetNode.embedding) && targetNode.embedding.length > 0
+      ? targetNode.embedding
+      : null;
+
+  const candidates: Array<{
+    anchor: AnchorNodeContext;
+    rankScore: number;
+  }> = [];
+  const seenKeys = new Set<string>();
+
+  for (const link of incomingLinks) {
+    const sourceGraph = graphById.get(link.sourceGraphId);
+    if (!sourceGraph) continue;
+
+    const isDirectNodeLink = link.targetNodeId === targetNode.id;
+
+    for (const node of sourceGraph.nodes) {
+      if (node.status !== 'VISITED' || node.proficiency.score < 0.55) continue;
+      const key = `${sourceGraph.id}::${node.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      let similarityBonus = 0;
+      if (
+        targetEmbedding &&
+        Array.isArray(node.embedding) &&
+        node.embedding.length === targetEmbedding.length
+      ) {
+        similarityBonus = Math.max(0, cosineSimilarity(targetEmbedding, node.embedding)) * 0.6;
+      }
+
+      const directNodeBonus = isDirectNodeLink ? 0.25 : 0;
+      const masteryBonus = node.proficiency.score >= 0.8 ? 0.15 : 0;
+      const rankScore =
+        node.proficiency.score * 0.4 + similarityBonus + directNodeBonus + masteryBonus;
+
+      candidates.push({
+        anchor: {
+          id: key,
+          label: `${node.label} (${sourceGraph.title})`,
+          summary: `[From linked space "${sourceGraph.title}"] ${node.summary}`,
+          proficiency: roundTo(node.proficiency.score, 4),
+        },
+        rankScore,
+      });
+    }
+  }
+
+  return candidates
+    .sort((a, b) => b.rankScore - a.rankScore)
+    .slice(0, maxCrossAnchors)
+    .map((entry) => entry.anchor);
 }

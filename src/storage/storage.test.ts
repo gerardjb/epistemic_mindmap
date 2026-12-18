@@ -11,11 +11,13 @@ import {
   createAtlasStore,
   DEFAULT_DATABASE_NAME,
   exportCartridgeJson,
+  exportProfileBackupJson,
   getActiveProfileStorageKey,
   getByokApiKey,
   getProviderSettings,
   importCartridgeJson,
   listConfiguredByokProviders,
+  parseProfileBackupJson,
   saveProviderSettings,
   setByokApiKey,
 } from './index';
@@ -275,6 +277,49 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
     // Deleting either linked graph cascades deletion of the SpaceLink
     await store.deleteGraphForProfile(profile.profileId, secondGraph.id);
     expect(await store.listSpaceLinksForProfile(profile.profileId)).toHaveLength(0);
+  });
+
+  it('round-trips full ProfileBackupBundle while stripping embeddings and never leaking BYOK API keys', async () => {
+    setByokApiKey('openrouter', 'sk-or-backup-secret-999');
+    const store = createAtlasStore({ forceMemory: true });
+    const seeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
+    const profile = seeded.profiles[0]!;
+    const embeddedGraph: KnowledgeGraph = {
+      ...structuredClone(seeded.graphs[0]!),
+      nodes: seeded.graphs[0]!.nodes.map((n) => ({ ...n, embedding: [0.25, 0.5, 0.75] })),
+    };
+
+    const backupJson = exportProfileBackupJson({
+      profile,
+      graphs: [embeddedGraph],
+      spaceLinks: [],
+      sessions: [],
+      primers: [
+        {
+          graphId: embeddedGraph.id,
+          primer: {
+            nodeId: embeddedGraph.nodes[0]!.id,
+            audienceLevel: 'adult_expert',
+            title: 'Primer',
+            markdownBody: 'Intuition.',
+            followUps: [],
+            generatedByProvider: 'mock',
+            generatedAt: '2026-12-18T12:00:00Z',
+          },
+        },
+      ],
+    });
+
+    expect(backupJson).not.toContain('"embedding"');
+    expect(backupJson).not.toContain('sk-or-backup-secret-999');
+
+    const parsed = parseProfileBackupJson(backupJson);
+    expect(parsed.profile.name).toBe(profile.name);
+    expect(parsed.graphs).toHaveLength(1);
+    expect(parsed.primers).toHaveLength(1);
+    expect(parsed.graphs[0]?.nodes.every((n) => n.embedding === undefined)).toBe(true);
+
+    expect(() => parseProfileBackupJson(JSON.stringify({ format: 'wrong' }))).toThrow();
   });
 });
 

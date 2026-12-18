@@ -78,6 +78,7 @@ export function App() {
     selectedSessionContext,
     selectedNodeSessions,
     socraticStrict,
+    crossSpaceAnchorsEnabled,
     isChallengeOpen,
     isPrimerOpen,
     isExploringTopic,
@@ -88,6 +89,7 @@ export function App() {
     statusNotice,
     clearStatusNotice,
     setSocraticStrict,
+    setCrossSpaceAnchorsEnabled,
     selectProfile,
     createProfile,
     deleteProfile,
@@ -95,6 +97,7 @@ export function App() {
     loadStarterCartridgeIntoProfile,
     resetActiveGraphToStarter,
     selectCartridge,
+    updateCartridgeMetadata,
     deleteCartridge,
     linkSpaces,
     unlinkSpaces,
@@ -111,7 +114,9 @@ export function App() {
     exploreFreeformTopic,
     createGeneratedCartridge,
     exportActiveCartridge,
+    downloadActiveProfileBackup,
     importCartridgeFromJson,
+    importProfileBackupFromJson,
   } = useAtlasState();
 
   const {
@@ -293,6 +298,7 @@ export function App() {
                   await selectCartridge(graphId, opts);
                   setViewMode('space');
                 }}
+                onRenameGraph={updateCartridgeMetadata}
                 onDeleteGraph={deleteCartridge}
                 onLinkSpaces={linkSpaces}
                 onUnlinkSpaces={unlinkSpaces}
@@ -590,6 +596,7 @@ export function App() {
                 void selectCartridge(graphId, opts);
                 setViewMode('space');
               }}
+              onRenameSpace={updateCartridgeMetadata}
               onDeleteSpace={deleteCartridge}
               onOpenNewSpace={() => openCreateSpaceModal()}
             />
@@ -759,6 +766,7 @@ export function App() {
         settings={providerSettings}
         configuredKeys={configuredKeys}
         socraticStrict={socraticStrict}
+        crossSpaceAnchorsEnabled={crossSpaceAnchorsEnabled}
         discoveredModels={discoveredModels}
         isLoadingModels={isLoadingModels}
         modelDiscoveryError={modelDiscoveryError}
@@ -769,6 +777,7 @@ export function App() {
         onRemoveApiKey={removeApiKey}
         onRefreshModels={refreshAvailableModels}
         onToggleSocraticStrict={(strict) => void setSocraticStrict(strict)}
+        onToggleCrossSpaceAnchors={(enabled) => void setCrossSpaceAnchorsEnabled(enabled)}
         onGetDiagnosticInfo={() =>
           buildDiagnosticSnapshot({
             activeProvider,
@@ -797,6 +806,8 @@ export function App() {
         onDeleteGraph={deleteCartridge}
         onLoadStarterCartridge={loadStarterCartridgeIntoProfile}
         onResetActiveGraph={resetActiveGraphToStarter}
+        onDownloadProfileBackup={downloadActiveProfileBackup}
+        onRestoreProfileBackup={importProfileBackupFromJson}
         onClose={() => setIsProfileModalOpen(false)}
       />
     </div>

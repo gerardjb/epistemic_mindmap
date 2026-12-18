@@ -11,6 +11,7 @@ import {
   Link2,
   Maximize2,
   Orbit,
+  Pencil,
   Sparkles,
   Trash2,
   X,
@@ -129,6 +130,10 @@ export type SpaceConstellationProps = {
   activeGraphId: string;
   theme: Theme;
   onEnterSpace: (graphId: string, options?: { selectNodeId?: string | null }) => void;
+  onRenameSpace?: (
+    graphId: string,
+    updates: { title: string; description?: string },
+  ) => Promise<unknown>;
   onDeleteSpace?: (graphId: string) => Promise<unknown>;
   onOpenNewSpace: () => void;
 };
@@ -142,6 +147,7 @@ export function SpaceConstellation({
   activeGraphId,
   theme,
   onEnterSpace,
+  onRenameSpace,
   onDeleteSpace,
   onOpenNewSpace,
 }: SpaceConstellationProps) {
@@ -150,6 +156,9 @@ export function SpaceConstellation({
   const [dimensions, setDimensions] = useState({ width: 900, height: 600 });
   const [focusedSpaceId, setFocusedSpaceId] = useState<string | null>(activeGraphId);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [isEditingMeta, setIsEditingMeta] = useState(false);
+  const [editTitleDraft, setEditTitleDraft] = useState('');
+  const [editDescDraft, setEditDescDraft] = useState('');
   const hoveredIdRef = useRef<string | null>(null);
   const lastClickRef = useRef<{ id: string; time: number } | null>(null);
 
@@ -178,6 +187,7 @@ export function SpaceConstellation({
   // Ensure focusedSpaceId always points to a valid space if spaces change
   useEffect(() => {
     setConfirmingDelete(false);
+    setIsEditingMeta(false);
     if (focusedSpaceId && !constellation.nodes.some((n) => n.id === focusedSpaceId)) {
       setFocusedSpaceId(activeGraphId);
     }
@@ -504,20 +514,86 @@ export function SpaceConstellation({
                 {focusedSpace.title}
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={() => setFocusedSpaceId(null)}
-              aria-label="Dismiss space preview"
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {onRenameSpace && !isEditingMeta && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditTitleDraft(focusedSpace.title);
+                    setEditDescDraft(focusedSpace.description);
+                    setIsEditingMeta(true);
+                  }}
+                  aria-label="Rename space"
+                  title="Rename or edit description"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-300"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFocusedSpaceId(null)}
+                aria-label="Dismiss space preview"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
-          {focusedSpace.description && (
-            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              {focusedSpace.description}
-            </p>
+          {isEditingMeta && onRenameSpace ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!editTitleDraft.trim()) return;
+                void onRenameSpace(focusedSpace.id, {
+                  title: editTitleDraft.trim(),
+                  description: editDescDraft,
+                }).then(() => setIsEditingMeta(false));
+              }}
+              className="mt-2 space-y-1.5"
+            >
+              <input
+                type="text"
+                value={editTitleDraft}
+                onChange={(event) => setEditTitleDraft(event.target.value)}
+                required
+                maxLength={120}
+                aria-label="Space title"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-base text-slate-900 focus:border-indigo-500 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <textarea
+                rows={2}
+                value={editDescDraft}
+                onChange={(event) => setEditDescDraft(event.target.value)}
+                maxLength={500}
+                aria-label="Space description"
+                placeholder="Short description (optional)"
+                className="w-full resize-none rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-base text-slate-700 focus:border-indigo-500 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+              />
+              <div className="flex justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingMeta(false)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!editTitleDraft.trim()}
+                  className="rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+          ) : (
+            focusedSpace.description && (
+              <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {focusedSpace.description}
+              </p>
+            )
           )}
 
           <div className="mt-3">

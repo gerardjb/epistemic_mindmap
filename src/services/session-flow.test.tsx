@@ -1072,4 +1072,117 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(removedLast).toBe(false);
     expect(latestAtlas.graphs).toHaveLength(1);
   });
+
+  it('supports cross-space anchor borrowing toggle, renaming spaces, and full profile backup & restore', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const originalProfileId = latestAtlas.activeProfile.profileId;
+    const parentGraphId = latestAtlas.activeGraph.id;
+    const targetNodeId = 'self_attention_transformers';
+
+    // 1. Create a linked Foundations Space, master a node inside it, and rename it
+    let foundationsGraph!: Awaited<ReturnType<typeof latestAtlas.createGeneratedCartridge>>;
+    await act(async () => {
+      foundationsGraph = await latestAtlas.createGeneratedCartridge({
+        topic: 'Matrix Foundations',
+        audienceLevel: 'adult_general',
+        nodeCount: 8,
+        providerId: 'mock',
+        linkToParent: {
+          targetGraphId: parentGraphId,
+          targetNodeId,
+          targetNodeLabel: 'Self-Attention & Transformers',
+          relation: 'remediates',
+        },
+      });
+    });
+    await flushPromises(4);
+
+    // Rename space & edit description
+    await act(async () => {
+      await latestAtlas.updateCartridgeMetadata(foundationsGraph.id, {
+        title: 'Linear Algebra Essentials',
+        description: 'Core matrix operations before attention.',
+      });
+    });
+    await flushPromises(2);
+    expect(latestAtlas.activeGraph.title).toBe('Linear Algebra Essentials');
+    expect(latestAtlas.activeGraph.description).toBe('Core matrix operations before attention.');
+
+    // Mark the first node of Linear Algebra Essentials as mastered via store + reload
+    const firstFoundationsNode = latestAtlas.activeGraph.nodes[0]!;
+    const masteredFoundations = structuredClone(latestAtlas.activeGraph);
+    masteredFoundations.nodes[0]!.status = 'VISITED';
+    masteredFoundations.nodes[0]!.proficiency = {
+      score: 0.92,
+      stabilityDays: 20,
+      lastReviewed: new Date().toISOString(),
+      evidenceCount: 3,
+      hasCausalExplanation: true,
+    };
+    await store.saveGraphForProfile(originalProfileId, masteredFoundations);
+    await act(async () => {
+      await latestAtlas.selectProfile(originalProfileId);
+    });
+    await flushPromises(4);
+
+    // Switch back to parent ML graph and select targetNodeId -> cross-space anchor should appear!
+    await act(async () => {
+      await latestAtlas.selectCartridge(parentGraphId, { selectNodeId: targetNodeId });
+    });
+    await flushPromises(2);
+
+    expect(latestAtlas.crossSpaceAnchorsEnabled).toBe(true);
+    expect(
+      latestAtlas.selectedSessionContext?.anchorNodes.some((a) =>
+        a.label.includes(`${firstFoundationsNode.label} (Linear Algebra Essentials)`),
+      ),
+    ).toBe(true);
+
+    // Turning off cross-space anchor borrowing removes it immediately
+    await act(async () => {
+      await latestAtlas.setCrossSpaceAnchorsEnabled(false);
+    });
+    await flushPromises(2);
+    expect(
+      latestAtlas.selectedSessionContext?.anchorNodes.some((a) =>
+        a.label.includes('Linear Algebra Essentials'),
+      ),
+    ).toBe(false);
+
+    // 2. Full Profile Backup & Restore creates a clean isolated profile preserving all spaces & links
+    let backupJson = '';
+    await act(async () => {
+      backupJson = await latestAtlas.exportActiveProfileBackupJson();
+    });
+    expect(backupJson).toContain('"epistemic-atlas-profile-backup"');
+    expect(backupJson).not.toContain('"embedding"');
+
+    let restoredProfile!: Awaited<ReturnType<typeof latestAtlas.importProfileBackupFromJson>>;
+    await act(async () => {
+      restoredProfile = await latestAtlas.importProfileBackupFromJson(backupJson);
+    });
+    await flushPromises(4);
+
+    expect(restoredProfile.profileId).not.toBe(originalProfileId);
+    expect(restoredProfile.name).toContain('(Restored)');
+    expect(latestAtlas.activeProfile.profileId).toBe(restoredProfile.profileId);
+    expect(latestAtlas.graphs).toHaveLength(2);
+    expect(latestAtlas.spaceLinks).toHaveLength(1);
+    expect(latestAtlas.spaceLinks[0]?.profileId).toBe(restoredProfile.profileId);
+    expect(latestAtlas.crossSpaceAnchorsEnabled).toBe(false);
+  });
 });

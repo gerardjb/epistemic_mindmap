@@ -6,3 +6,4 @@ export * from './primer';
 export * from './cartridge';
 export * from './remediation';
 export * from './spaceLink';
+export * from './backup';

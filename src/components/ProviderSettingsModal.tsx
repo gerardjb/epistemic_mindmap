@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   RefreshCw,
@@ -21,6 +22,7 @@ export type ProviderSettingsModalProps = {
   settings: ProviderSettings;
   configuredKeys: Record<LiveProviderId, boolean>;
   socraticStrict: boolean;
+  crossSpaceAnchorsEnabled?: boolean;
   discoveredModels: DiscoveredModel[];
   isLoadingModels: boolean;
   modelDiscoveryError: string | null;
@@ -31,6 +33,7 @@ export type ProviderSettingsModalProps = {
   onRemoveApiKey: (provider: LiveProviderId) => void;
   onRefreshModels: (provider: ProviderId, overrideApiKey?: string | null) => Promise<unknown>;
   onToggleSocraticStrict: (strict: boolean) => void;
+  onToggleCrossSpaceAnchors?: (enabled: boolean) => void;
   onGetDiagnosticInfo?: () => string;
   onClose: () => void;
 };
@@ -40,6 +43,7 @@ export function ProviderSettingsModal({
   settings,
   configuredKeys,
   socraticStrict,
+  crossSpaceAnchorsEnabled = true,
   discoveredModels,
   isLoadingModels,
   modelDiscoveryError,
@@ -50,6 +54,7 @@ export function ProviderSettingsModal({
   onRemoveApiKey,
   onRefreshModels,
   onToggleSocraticStrict,
+  onToggleCrossSpaceAnchors,
   onGetDiagnosticInfo,
   onClose,
 }: ProviderSettingsModalProps) {
@@ -422,6 +427,42 @@ export function ProviderSettingsModal({
               />
             </button>
           </div>
+
+          {/* Cross-Space Anchor Borrowing toggle */}
+          {onToggleCrossSpaceAnchors && (
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/40">
+              <div className="flex items-start gap-2.5">
+                <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Cross-Space Anchor Borrowing
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                    Lets Socratic tutors and primers borrow mastered concepts from explicitly
+                    linked prerequisite or foundations spaces—never from unrelated domains.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={crossSpaceAnchorsEnabled}
+                onClick={() => onToggleCrossSpaceAnchors(!crossSpaceAnchorsEnabled)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                  crossSpaceAnchorsEnabled
+                    ? 'bg-indigo-600 dark:bg-indigo-500'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+                aria-label="Toggle Cross-Space Anchor Borrowing"
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition ${
+                    crossSpaceAnchorsEnabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Footer */}

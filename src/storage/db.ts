@@ -96,11 +96,13 @@ export type AtlasPersistenceStore = {
     graphId: string,
     targetNodeId: string,
   ): Promise<SessionRecord[]>;
+  listSessionsForProfile(profileId: string): Promise<SessionRecord[]>;
   getPrimerForNode(
     profileId: string,
     graphId: string,
     nodeId: string,
   ): Promise<NodePrimer | undefined>;
+  listPrimersForProfile(profileId: string): Promise<Array<{ graphId: string; primer: NodePrimer }>>;
   savePrimerForNode(profileId: string, graphId: string, primer: NodePrimer): Promise<NodePrimer>;
   deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void>;
   listSpaceLinksForProfile(profileId: string): Promise<SpaceLink[]>;
@@ -322,6 +324,11 @@ class DexieAtlasStore implements AtlasPersistenceStore {
     return rows.map((row) => SessionRecordSchema.parse(row));
   }
 
+  async listSessionsForProfile(profileId: string): Promise<SessionRecord[]> {
+    const rows = await this.db.sessions.where('profileId').equals(profileId).sortBy('completedAt');
+    return rows.map((row) => SessionRecordSchema.parse(row));
+  }
+
   async getPrimerForNode(
     profileId: string,
     graphId: string,
@@ -331,6 +338,20 @@ class DexieAtlasStore implements AtlasPersistenceStore {
     if (!row) return undefined;
     const parsed = NodePrimerSchema.safeParse(row.primer);
     return parsed.success ? parsed.data : undefined;
+  }
+
+  async listPrimersForProfile(
+    profileId: string,
+  ): Promise<Array<{ graphId: string; primer: NodePrimer }>> {
+    const rows = await this.db.primers.where('profileId').equals(profileId).toArray();
+    const valid: Array<{ graphId: string; primer: NodePrimer }> = [];
+    for (const row of rows) {
+      const parsed = NodePrimerSchema.safeParse(row.primer);
+      if (parsed.success) {
+        valid.push({ graphId: row.graphId, primer: parsed.data });
+      }
+    }
+    return valid;
   }
 
   async savePrimerForNode(
@@ -523,6 +544,13 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
       .map((s) => SessionRecordSchema.parse(structuredClone(s)));
   }
 
+  async listSessionsForProfile(profileId: string): Promise<SessionRecord[]> {
+    return Array.from(this.sessions.values())
+      .filter((s) => s.profileId === profileId)
+      .sort((a, b) => a.completedAt.localeCompare(b.completedAt))
+      .map((s) => SessionRecordSchema.parse(structuredClone(s)));
+  }
+
   async getPrimerForNode(
     profileId: string,
     graphId: string,
@@ -530,6 +558,21 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
   ): Promise<NodePrimer | undefined> {
     const found = this.primers.get(this.primerKey(profileId, graphId, nodeId));
     return found ? NodePrimerSchema.parse(structuredClone(found.primer)) : undefined;
+  }
+
+  async listPrimersForProfile(
+    profileId: string,
+  ): Promise<Array<{ graphId: string; primer: NodePrimer }>> {
+    const out: Array<{ graphId: string; primer: NodePrimer }> = [];
+    for (const record of this.primers.values()) {
+      if (record.profileId === profileId) {
+        out.push({
+          graphId: record.graphId,
+          primer: NodePrimerSchema.parse(structuredClone(record.primer)),
+        });
+      }
+    }
+    return out;
   }
 
   async savePrimerForNode(

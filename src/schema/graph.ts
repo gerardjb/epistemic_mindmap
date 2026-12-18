@@ -52,6 +52,7 @@ export const ProfileMetadataSchema = z.object({
   name: z.string().min(1),
   audienceLevel: AudienceLevelSchema,
   socraticStrict: z.boolean().default(true),
+  crossSpaceAnchorsEnabled: z.boolean().default(true),
   activeGraphId: z.string().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

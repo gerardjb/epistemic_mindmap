@@ -1,15 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   BookOpen,
+  Download,
   GraduationCap,
   Plus,
   RotateCcw,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import type { AudienceLevel, KnowledgeGraph, ProfileMetadata } from '../schema';
+import {
+  MAX_PROFILE_BACKUP_BYTES,
+  type AudienceLevel,
+  type KnowledgeGraph,
+  type ProfileMetadata,
+} from '../schema';
 
 const AUDIENCE_OPTIONS: Array<{ value: AudienceLevel; label: string; hint: string }> = [
   {
@@ -53,6 +60,8 @@ export type ProfileModalProps = {
   onDeleteGraph?: (graphId: string) => Promise<unknown>;
   onLoadStarterCartridge: (starterId: string) => Promise<void>;
   onResetActiveGraph: () => Promise<void>;
+  onDownloadProfileBackup?: () => Promise<void>;
+  onRestoreProfileBackup?: (rawJson: string) => Promise<unknown>;
   onClose: () => void;
 };
 
@@ -71,17 +80,23 @@ export function ProfileModal({
   onDeleteGraph,
   onLoadStarterCartridge,
   onResetActiveGraph,
+  onDownloadProfileBackup,
+  onRestoreProfileBackup,
   onClose,
 }: ProfileModalProps) {
   const [nameDraft, setNameDraft] = useState('');
   const [audienceDraft, setAudienceDraft] = useState<AudienceLevel>('adult_general');
   const [starterDraft, setStarterDraft] = useState<string>(starterCartridges[0]?.id ?? '');
   const [confirmDeleteGraphId, setConfirmDeleteGraphId] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [isBackingUp, setIsBackingUp] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
       setConfirmDeleteGraphId(null);
+      setBackupError(null);
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -110,6 +125,31 @@ export function ProfileModal({
       setNameDraft('');
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleRestoreFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !onRestoreProfileBackup) return;
+
+    setBackupError(null);
+    if (file.size > MAX_PROFILE_BACKUP_BYTES) {
+      setBackupError(
+        `Profile backup exceeds the ${Math.round(
+          MAX_PROFILE_BACKUP_BYTES / (1024 * 1024),
+        )} MB safety limit.`,
+      );
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      await onRestoreProfileBackup(text);
+    } catch (error) {
+      setBackupError(
+        error instanceof Error ? error.message : 'Failed to restore profile backup.',
+      );
     }
   };
 
@@ -281,6 +321,71 @@ export function ProfileModal({
                   ))}
               </div>
             </div>
+
+            {/* Full Profile Backup & Restore */}
+            {(onDownloadProfileBackup || onRestoreProfileBackup) && (
+              <div className="space-y-2 border-t border-slate-200/80 pt-3 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Portable Profile Backup (Phone ↔ Laptop)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onDownloadProfileBackup && (
+                      <button
+                        type="button"
+                        disabled={isBackingUp}
+                        onClick={async () => {
+                          setBackupError(null);
+                          setIsBackingUp(true);
+                          try {
+                            await onDownloadProfileBackup();
+                          } finally {
+                            setIsBackingUp(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <Download className="h-3 w-3 text-indigo-500" />
+                        <span>Backup Profile (.json)</span>
+                      </button>
+                    )}
+                    {onRestoreProfileBackup && (
+                      <>
+                        <input
+                          ref={backupInputRef}
+                          type="file"
+                          accept="application/json,.json"
+                          onChange={(event) => void handleRestoreFileChange(event)}
+                          className="hidden"
+                          aria-label="Restore profile backup JSON"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => backupInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-900/50"
+                        >
+                          <Upload className="h-3 w-3" />
+                          <span>Restore Backup</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Exports all spaces, cross-space links, cached primers, and session history into
+                  one <code className="font-mono">.profile.json</code> file. Embeddings are stripped
+                  and BYOK API keys are never included.
+                </p>
+                {backupError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 dark:border-rose-500/35 dark:bg-rose-950/40 dark:text-rose-200"
+                  >
+                    {backupError}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Existing Profiles List */}

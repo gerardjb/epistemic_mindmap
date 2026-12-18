@@ -40,6 +40,7 @@ import {
   needsReview,
   removeNodeFromGraph,
   selectAnchorNodes,
+  selectCrossSpaceAnchors,
   semanticDistanceFromVectors,
 } from './index';
 
@@ -1008,5 +1009,100 @@ describe('topology engine: cosine projection and mode routing', () => {
         (e) => e.source === 'tunisia_space' || e.target === 'tunisia_space',
       ),
     ).toBe(false);
+  });
+
+  it('selectCrossSpaceAnchors borrows mastered concepts ONLY from explicitly linked prerequisite/remediation spaces', () => {
+    const makeVisitedNode = (id: string, label: string, score: number, embedding: number[]): KnowledgeNode => ({
+      id,
+      label,
+      summary: `${label} summary`,
+      embedding,
+      status: 'VISITED',
+      proficiency: {
+        score,
+        stabilityDays: 14,
+        lastReviewed: '2026-12-18T00:00:00Z',
+        evidenceCount: 3,
+        hasCausalExplanation: score >= 0.8,
+      },
+      misconceptions: [],
+    });
+
+    const targetNode: KnowledgeNode = {
+      id: 'poly_rings',
+      label: 'Polynomial Rings',
+      summary: 'Rings of polynomials over fields.',
+      embedding: [0.9, 0.43, 0],
+      status: 'UNVISITED',
+      proficiency: {
+        score: 0,
+        stabilityDays: 0,
+        lastReviewed: null,
+        evidenceCount: 0,
+        hasCausalExplanation: false,
+      },
+      misconceptions: [],
+    };
+
+    const algebraSpace: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'abstract_algebra',
+      title: 'Abstract Algebra',
+      description: '',
+      defaultAudienceLevel: 'adult_expert',
+      nodes: [targetNode],
+      edges: [],
+    };
+
+    const foundationsSpace: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'poly_foundations',
+      title: 'Polynomial Foundations',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: [makeVisitedNode('poly_factoring', 'Polynomial Factoring', 0.92, [0.95, 0.31, 0])],
+      edges: [],
+    };
+
+    const unrelatedHistorySpace: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'tunisia_history',
+      title: 'Tunisia History',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: [makeVisitedNode('carthage', 'Carthage', 0.99, [0, 0, 1])],
+      edges: [],
+    };
+
+    const links: SpaceLink[] = [
+      {
+        id: 'link_remed',
+        profileId: 'p1',
+        sourceGraphId: 'poly_foundations',
+        targetGraphId: 'abstract_algebra',
+        targetNodeId: 'poly_rings',
+        relation: 'remediates',
+        createdAt: '2026-12-18T10:00:00Z',
+      },
+      {
+        id: 'link_unrelated_related_only',
+        profileId: 'p1',
+        sourceGraphId: 'tunisia_history',
+        targetGraphId: 'abstract_algebra',
+        relation: 'related',
+        createdAt: '2026-12-18T10:00:00Z',
+      },
+    ];
+
+    const borrowed = selectCrossSpaceAnchors(
+      targetNode,
+      algebraSpace,
+      [algebraSpace, foundationsSpace, unrelatedHistorySpace],
+      links,
+    );
+
+    expect(borrowed).toHaveLength(1);
+    expect(borrowed[0]?.label).toBe('Polynomial Factoring (Polynomial Foundations)');
+    expect(borrowed.some((a) => a.label.includes('Carthage'))).toBe(false);
   });
 });
