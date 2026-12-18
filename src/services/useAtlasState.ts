@@ -11,6 +11,7 @@ import {
   applyCartographerDiffToGraph,
   assessTopicFitInGraph,
   buildNodeEmbeddingText,
+  buildSpaceConstellation,
   computeEffectiveLinkDistancePx,
   computeGraphMetrics,
   computeLinkDistancePx,
@@ -24,7 +25,10 @@ import {
   type AddFreeformTopicResult,
   type AddPrerequisiteChainResult,
   type ComputedNodeMetrics,
+  type ConstellationSpaceEdge,
+  type ConstellationSpaceNode,
   type NodeVisualCategory,
+  type SpaceConstellationData,
   type TopicGraphFitAssessment,
 } from '../engine';
 import {
@@ -62,7 +66,15 @@ import {
   type EmbedderStatus,
 } from './embedderClient';
 
-export type { ComputedNodeMetrics, EmbedderStatus, NodeVisualCategory, TopicGraphFitAssessment };
+export type {
+  ComputedNodeMetrics,
+  ConstellationSpaceEdge,
+  ConstellationSpaceNode,
+  EmbedderStatus,
+  NodeVisualCategory,
+  SpaceConstellationData,
+  TopicGraphFitAssessment,
+};
 export {
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
@@ -504,6 +516,10 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       (link) => graphIdSet.has(link.sourceGraphId) && graphIdSet.has(link.targetGraphId),
     );
   }, [graphs, spaceLinks]);
+
+  const constellation = useMemo<SpaceConstellationData>(() => {
+    return buildSpaceConstellation(graphs, activeSpaceLinks);
+  }, [activeSpaceLinks, graphs]);
 
   const selectedNode = useMemo<KnowledgeNode | null>(() => {
     if (!selectedNodeId) return null;
@@ -1464,6 +1480,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     cartridges: graphs,
     graphSummaries,
     spaceLinks: activeSpaceLinks,
+    constellation,
     activeGraph,
     nodeMetrics,
     summaryStats,

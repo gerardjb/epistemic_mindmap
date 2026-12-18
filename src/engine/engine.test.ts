@@ -6,8 +6,10 @@ import {
   type CartographerDiff,
   type KnowledgeGraph,
   type KnowledgeNode,
+  type SpaceLink,
 } from '../schema';
 import {
+  CONSTELLATION_SEMANTIC_EDGE_THRESHOLD,
   FOREIGN_DOMAIN_SIMILARITY_THRESHOLD,
   NON_CAUSAL_SCORE_CAP,
   RADIAL_FRONTIER_OUTER_PX,
@@ -21,7 +23,9 @@ import {
   applyCartographerDiff,
   applyCartographerDiffToGraph,
   assessTopicFitInGraph,
+  buildSpaceConstellation,
   computeEffectiveLinkDistancePx,
+  computeGraphCentroid,
   computeGraphMetrics,
   computeLinkDistancePx,
   computeNodeSemanticDistance,
@@ -844,5 +848,165 @@ describe('topology engine: cosine projection and mode routing', () => {
     ]);
     expect(repeatResult.addedNodeIds).toEqual([]);
     expect(repeatResult.graph.nodes.length).toBe(chainResult.graph.nodes.length);
+  });
+
+  it('builds a SpaceConstellation combining explicit SpaceLinks and MiniLM centroid clusters while separating unrelated domains', () => {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const makeSpace = (
+      id: string,
+      title: string,
+      nodes: KnowledgeNode[],
+    ): KnowledgeGraph => ({
+      schemaVersion: 1,
+      id,
+      title,
+      description: `${title} description`,
+      defaultAudienceLevel: 'adult_general',
+      nodes,
+      edges: [],
+    });
+
+    const mlSpace = makeSpace('ml_space', 'Machine Learning', [
+      {
+        id: 'm1',
+        label: 'Gradient Descent',
+        summary: 'Optimization',
+        embedding: [0.95, 0.31, 0],
+        status: 'VISITED',
+        proficiency: {
+          score: 0.9,
+          stabilityDays: 20,
+          lastReviewed: '2026-12-17T12:00:00Z',
+          evidenceCount: 3,
+          hasCausalExplanation: true,
+        },
+        misconceptions: [],
+      },
+      {
+        id: 'm2',
+        label: 'Decayed Node',
+        summary: 'Needs review',
+        embedding: [0.92, 0.39, 0],
+        status: 'VISITED',
+        proficiency: {
+          score: 0.82,
+          stabilityDays: 2,
+          lastReviewed: '2026-10-01T12:00:00Z',
+          evidenceCount: 2,
+          hasCausalExplanation: true,
+        },
+        misconceptions: [],
+      },
+    ]);
+
+    const linearAlgSpace = makeSpace('la_space', 'Linear Algebra Foundations', [
+      {
+        id: 'l1',
+        label: 'Vectors',
+        summary: 'Vector spaces',
+        embedding: [0.98, 0.2, 0],
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        misconceptions: [],
+      },
+    ]);
+
+    const deepLearningSpace = makeSpace('dl_space', 'Deep Learning', [
+      {
+        id: 'd1',
+        label: 'Transformers',
+        summary: 'Attention',
+        embedding: [0.9, 0.43, 0],
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        misconceptions: [],
+      },
+    ]);
+
+    const tunisiaSpace = makeSpace('tunisia_space', 'Tunisia History & Culture', [
+      {
+        id: 't1',
+        label: 'Carthage',
+        summary: 'Ancient Mediterranean civilization',
+        embedding: [0, 0, 1],
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        misconceptions: [],
+      },
+    ]);
+
+    const explicitLinks: SpaceLink[] = [
+      {
+        id: 'slink_la_ml',
+        profileId: 'profile_1',
+        sourceGraphId: 'la_space',
+        targetGraphId: 'ml_space',
+        relation: 'remediates',
+        targetNodeId: 'm1',
+        targetNodeLabel: 'Gradient Descent',
+        createdAt: '2026-12-18T10:00:00Z',
+      },
+    ];
+
+    expect(computeGraphCentroid(mlSpace)).toHaveLength(3);
+
+    const constellation = buildSpaceConstellation(
+      [mlSpace, linearAlgSpace, deepLearningSpace, tunisiaSpace],
+      explicitLinks,
+      { now },
+    );
+
+    expect(constellation.nodes).toHaveLength(4);
+    const mlNode = constellation.nodes.find((n) => n.id === 'ml_space')!;
+    expect(mlNode.masteredCount).toBe(1);
+    expect(mlNode.reviewDueCount).toBe(1);
+    expect(mlNode.hasCentroid).toBe(true);
+
+    // Explicit link present and NOT duplicated by a semantic edge for the same pair (la_space <-> ml_space)
+    expect(constellation.explicitLinkCount).toBe(1);
+    const laMlEdges = constellation.edges.filter(
+      (e) =>
+        (e.source === 'la_space' && e.target === 'ml_space') ||
+        (e.source === 'ml_space' && e.target === 'la_space'),
+    );
+    expect(laMlEdges).toHaveLength(1);
+    expect(laMlEdges[0]?.kind).toBe('explicit');
+
+    // Similar unlinked spaces (ml_space <-> dl_space, la_space <-> dl_space) get automatic semantic edges >= threshold
+    const mlDlEdge = constellation.edges.find(
+      (e) =>
+        e.kind === 'semantic' &&
+        ((e.source === 'ml_space' && e.target === 'dl_space') ||
+          (e.source === 'dl_space' && e.target === 'ml_space')),
+    );
+    expect(mlDlEdge).toBeDefined();
+    if (mlDlEdge?.kind === 'semantic') {
+      expect(mlDlEdge.similarity).toBeGreaterThanOrEqual(CONSTELLATION_SEMANTIC_EDGE_THRESHOLD);
+    }
+
+    // Orthogonal Tunisia space floats cleanly with zero semantic edges to the math/ML cluster
+    expect(
+      constellation.edges.some(
+        (e) => e.source === 'tunisia_space' || e.target === 'tunisia_space',
+      ),
+    ).toBe(false);
   });
 });

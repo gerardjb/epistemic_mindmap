@@ -4,6 +4,7 @@ import {
   Compass,
   Download,
   Moon,
+  Orbit,
   Settings2,
   Sparkles,
   Sun,
@@ -19,6 +20,7 @@ import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
+import { SpaceConstellation } from './components/SpaceConstellation';
 import { SpaceSwitcher } from './components/SpaceSwitcher';
 import { WelcomeBanner } from './components/WelcomeBanner';
 import {
@@ -34,6 +36,7 @@ import { useProviderSettings } from './services/useProviderSettings';
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
+  const [viewMode, setViewMode] = useState<'space' | 'constellation'>('space');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isCreateSpaceOpen, setIsCreateSpaceOpen] = useState(false);
@@ -61,6 +64,7 @@ export function App() {
     graphs,
     graphSummaries,
     spaceLinks,
+    constellation,
     activeGraph,
     nodeMetrics,
     summaryStats,
@@ -260,11 +264,44 @@ export function App() {
                 activeGraph={activeGraph}
                 graphSummaries={graphSummaries}
                 spaceLinks={spaceLinks}
-                onSelectGraph={selectCartridge}
+                onSelectGraph={async (graphId, opts) => {
+                  await selectCartridge(graphId, opts);
+                  setViewMode('space');
+                }}
                 onLinkSpaces={linkSpaces}
                 onUnlinkSpaces={unlinkSpaces}
                 onOpenNewSpace={() => openCreateSpaceModal()}
               />
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode((prev) => {
+                    const next = prev === 'constellation' ? 'space' : 'constellation';
+                    if (next === 'constellation') {
+                      closePrimer();
+                      closeChallenge();
+                      selectNode(null);
+                    }
+                    return next;
+                  });
+                }}
+                aria-pressed={viewMode === 'constellation'}
+                title={
+                  viewMode === 'constellation'
+                    ? 'Return to the active knowledge space'
+                    : 'Zoom out to see all knowledge spaces and their links'
+                }
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                  viewMode === 'constellation'
+                    ? 'border-indigo-500 bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 dark:border-indigo-400 dark:bg-indigo-500'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/50 dark:hover:text-indigo-300'
+                }`}
+              >
+                <Orbit className="h-3 w-3" />
+                <span className="hidden sm:inline">
+                  {viewMode === 'constellation' ? 'Back to Space' : 'All Spaces'}
+                </span>
+              </button>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {summaryStats.masteredCount} mastered · {summaryStats.reviewDueCount} review due ·{' '}
@@ -345,7 +382,7 @@ export function App() {
         </div>
       </header>
 
-      {activeReturnLink && activeReturnParentSummary && (
+      {viewMode === 'space' && activeReturnLink && activeReturnParentSummary && (
         <div
           role="navigation"
           aria-label="Return to linked parent space"
@@ -412,53 +449,69 @@ export function App() {
       )}
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="relative min-w-0 flex-1">
-          <ExploreTopicBar
-            isExploring={isExploringTopic}
-            isGeneratingSpace={isGeneratingCartridge}
-            embedderStatus={embedderStatus}
-            distalNudge={distalNudge}
-            onExploreTopic={async (topic) => {
-              const result = await exploreFreeformTopic(topic);
-              if (result?.needsSpaceDecision) {
-                setDistalNudge({
-                  topic: result.topic,
-                  activeGraphTitle: result.activeGraphTitle,
-                  closestNodeLabel: result.fit.closestNodeLabel,
-                  maxSimilarity: result.fit.maxSimilarity,
-                  embedding: result.embedding,
-                });
-              } else {
-                setDistalNudge(null);
-              }
-            }}
-            onOpenNewSpace={() => openCreateSpaceModal()}
-            onCreateSpaceFromNudge={(topic) => openCreateSpaceModal({ topic })}
-            onAddDistalHereAnyway={async (nudge) => {
-              setDistalNudge(null);
-              await exploreFreeformTopic(nudge.topic, {
-                forcePlace: true,
-                precomputedEmbedding: nudge.embedding,
-              });
-            }}
-            onDismissNudge={() => setDistalNudge(null)}
-          />
-          <KnowledgeCloud
-            graph={activeGraph}
-            nodeMetrics={nodeMetrics}
-            theme={theme}
-            selectedNodeId={selectedNodeId}
-            onSelectNode={selectNode}
-          />
-          {!selectedNode && !isChallengeOpen && !isPrimerOpen && (
-            <WelcomeBanner
-              isMockMode={activeProvider === 'mock'}
-              onOpenSettings={() => setIsSettingsOpen(true)}
+        {viewMode === 'constellation' ? (
+          <div className="relative min-w-0 flex-1">
+            <SpaceConstellation
+              constellation={constellation}
+              activeGraphId={activeGraph.id}
+              theme={theme}
+              onEnterSpace={(graphId, opts) => {
+                void selectCartridge(graphId, opts);
+                setViewMode('space');
+              }}
+              onOpenNewSpace={() => openCreateSpaceModal()}
             />
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="relative min-w-0 flex-1">
+            <ExploreTopicBar
+              isExploring={isExploringTopic}
+              isGeneratingSpace={isGeneratingCartridge}
+              embedderStatus={embedderStatus}
+              distalNudge={distalNudge}
+              onExploreTopic={async (topic) => {
+                const result = await exploreFreeformTopic(topic);
+                if (result?.needsSpaceDecision) {
+                  setDistalNudge({
+                    topic: result.topic,
+                    activeGraphTitle: result.activeGraphTitle,
+                    closestNodeLabel: result.fit.closestNodeLabel,
+                    maxSimilarity: result.fit.maxSimilarity,
+                    embedding: result.embedding,
+                  });
+                } else {
+                  setDistalNudge(null);
+                }
+              }}
+              onOpenNewSpace={() => openCreateSpaceModal()}
+              onCreateSpaceFromNudge={(topic) => openCreateSpaceModal({ topic })}
+              onAddDistalHereAnyway={async (nudge) => {
+                setDistalNudge(null);
+                await exploreFreeformTopic(nudge.topic, {
+                  forcePlace: true,
+                  precomputedEmbedding: nudge.embedding,
+                });
+              }}
+              onDismissNudge={() => setDistalNudge(null)}
+            />
+            <KnowledgeCloud
+              graph={activeGraph}
+              nodeMetrics={nodeMetrics}
+              theme={theme}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={selectNode}
+            />
+            {!selectedNode && !isChallengeOpen && !isPrimerOpen && (
+              <WelcomeBanner
+                isMockMode={activeProvider === 'mock'}
+                onOpenSettings={() => setIsSettingsOpen(true)}
+              />
+            )}
+          </div>
+        )}
 
-        {selectedNode &&
+        {viewMode === 'space' &&
+          selectedNode &&
           selectedMetrics &&
           selectedSessionContext &&
           !isChallengeOpen &&
@@ -562,6 +615,7 @@ export function App() {
           if (alsoUpdateProfileAudience && audienceLevel !== activeProfile.audienceLevel) {
             await updateActiveProfileAudienceLevel(audienceLevel);
           }
+          setViewMode('space');
           return created;
         }}
         onOpenSettings={() => setIsSettingsOpen(true)}
