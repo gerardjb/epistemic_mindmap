@@ -685,7 +685,7 @@ export function ChallengeDrawer({
 
       {/* Composer & Session Evaluation Footer */}
       {!evaluation && (
-        <div className="space-y-2.5 border-t border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="space-y-2.5 border-t border-slate-200 bg-slate-50/70 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-slate-950/60">
           {isFrontierCalibrationReady && (
             <div
               role="status"
@@ -793,7 +793,7 @@ export function ChallengeDrawer({
                   : 'Explain why or how this works in your own words...'
               }
               aria-label="Your Socratic response"
-              className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
             />
             {isSttSupported && (
               <button

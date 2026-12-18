@@ -39,7 +39,7 @@ export function WelcomeBanner({ isMockMode, onOpenSettings }: WelcomeBannerProps
   return (
     <section
       aria-label="Welcome to Epistemic Atlas"
-      className="pointer-events-auto absolute right-4 bottom-4 z-10 w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-indigo-200/90 bg-white/95 p-4 shadow-xl backdrop-blur-md dark:border-indigo-500/30 dark:bg-slate-900/95"
+      className="pointer-events-auto absolute right-3 bottom-16 left-3 z-20 mx-auto max-w-sm rounded-2xl border border-indigo-200/90 bg-white/96 p-4 shadow-xl backdrop-blur-md sm:right-16 sm:bottom-4 sm:left-auto sm:mx-0 dark:border-indigo-500/30 dark:bg-slate-900/95"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2">

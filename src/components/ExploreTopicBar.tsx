@@ -53,38 +53,38 @@ export function ExploreTopicBar({
   };
 
   return (
-    <div className="pointer-events-none absolute top-4 right-4 left-4 z-10 flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex w-full max-w-xl flex-1 items-center gap-1.5 sm:flex-initial">
+    <div className="pointer-events-none absolute top-3 right-3 left-3 z-10 flex flex-col gap-2 sm:top-4 sm:right-4 sm:left-4">
+      <div className="flex items-center justify-between gap-1.5 sm:flex-wrap sm:gap-2">
+        <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-1.5 sm:max-w-xl sm:flex-initial">
           <form
             onSubmit={(event) => void handleSubmit(event)}
             aria-label="Explore related topic"
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/92 p-1.5 shadow-sm backdrop-blur-md transition focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-slate-800/90 dark:bg-slate-900/88 dark:focus-within:border-indigo-400"
+            className="flex min-w-0 flex-1 items-center gap-1 rounded-xl border border-slate-200/90 bg-white/92 p-1 shadow-sm backdrop-blur-md transition focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/20 sm:gap-1.5 sm:p-1.5 dark:border-slate-800/90 dark:bg-slate-900/88 dark:focus-within:border-indigo-400"
           >
-            <Search className="ml-2 h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
+            <Search className="ml-1.5 h-4 w-4 shrink-0 text-slate-400 sm:ml-2 dark:text-slate-500" />
             <input
               type="text"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               disabled={isExploring}
-              placeholder="Explore related topic (e.g., LoRA Fine-Tuning)..."
+              placeholder="Explore related topic..."
               aria-label="Explore related topic input"
-              className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:opacity-60 dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="min-w-0 flex-1 bg-transparent px-1 py-1 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:opacity-60 sm:px-1.5 sm:text-xs dark:text-slate-100 dark:placeholder:text-slate-500"
             />
             <button
               type="submit"
               disabled={!query.trim() || isExploring}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 sm:gap-1.5 sm:px-3 dark:bg-indigo-500 dark:hover:bg-indigo-400"
             >
               {isExploring ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Projecting...</span>
+                  <span className="hidden sm:inline">Projecting...</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Explore</span>
+                  <span className="hidden sm:inline">Explore</span>
                 </>
               )}
             </button>
@@ -96,27 +96,27 @@ export function ExploreTopicBar({
             disabled={isGeneratingSpace}
             title="Generate a brand-new naive Knowledge Space on any subject"
             aria-label="Create new knowledge space"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/92 px-3 py-2.5 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-md transition hover:border-indigo-300 hover:bg-indigo-50/90 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-800/90 dark:bg-slate-900/88 dark:text-slate-200 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/92 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-md transition hover:border-indigo-300 hover:bg-indigo-50/90 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:h-auto sm:w-auto sm:px-3 sm:py-2.5 dark:border-slate-800/90 dark:bg-slate-900/88 dark:text-slate-200 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
           >
             {isGeneratingSpace ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-500 sm:h-3.5 sm:w-3.5" />
             ) : (
-              <Plus className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <Plus className="h-4 w-4 text-indigo-600 sm:h-3.5 sm:w-3.5 dark:text-indigo-400" />
             )}
             <span className="hidden sm:inline">New Space</span>
           </button>
         </div>
 
-        {/* Local MiniLM-L6-v2 Web Worker Status Pill */}
+        {/* Local MiniLM-L6-v2 Web Worker Status Pill — compact icon pill on mobile, full label on sm+ */}
         <div
-          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3 py-1.5 text-[11px] font-medium text-slate-600 shadow-xs backdrop-blur-md dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-300"
+          className="pointer-events-auto inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-2.5 text-[11px] font-medium text-slate-600 shadow-xs backdrop-blur-md sm:h-auto sm:px-3 sm:py-1.5 dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-300"
           title={embedderStatus.detail ?? 'Local 384-dim MiniLM-L6-v2 Web Worker embedder'}
           aria-live="polite"
         >
           {embedderStatus.state === 'loading_model' || embedderStatus.state === 'embedding' ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-              <span>
+              <span className="hidden sm:inline">
                 {embedderStatus.state === 'loading_model'
                   ? `Loading MiniLM (${embedderStatus.progress}%)`
                   : `Embedding ${embedderStatus.embeddedCount}/${embedderStatus.totalCount}`}
@@ -126,14 +126,14 @@ export function ExploreTopicBar({
             <>
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
               <Cpu className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>
+              <span className="hidden sm:inline">
                 MiniLM 384d ({embedderStatus.embeddedCount}/{embedderStatus.totalCount})
               </span>
             </>
           ) : (
             <>
               <span className="h-2 w-2 rounded-full bg-slate-400" />
-              <span>Topology Fallback</span>
+              <span className="hidden sm:inline">Topology Fallback</span>
             </>
           )}
         </div>

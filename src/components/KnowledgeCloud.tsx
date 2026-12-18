@@ -4,7 +4,7 @@ import ForceGraph2D, {
   type LinkObject,
   type NodeObject,
 } from 'react-force-graph-2d';
-import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { HelpCircle, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { EdgeRelation, KnowledgeGraph, KnowledgeNode } from '../schema';
 import {
   RADIAL_FRONTIER_OUTER_PX,
@@ -162,6 +162,16 @@ export function KnowledgeCloud({
     width: 900,
     height: 600,
   });
+  const [isMobileLegendOpen, setIsMobileLegendOpen] = useState(false);
+  const isCoarsePointerRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    try {
+      isCoarsePointerRef.current = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    } catch {
+      isCoarsePointerRef.current = false;
+    }
+  }, []);
   const hoveredIdRef = useRef<string | null>(null);
   const positionCacheRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const lastGraphIdRef = useRef<string>(graph.id);
@@ -528,7 +538,8 @@ export function KnowledgeCloud({
       const x = node.x ?? 0;
       const y = node.y ?? 0;
       const liveNode = nodeById.get(node.id) ?? node;
-      const hitRadius = liveNode.status === 'VISITED' ? 16 : 13;
+      const touchBoost = isCoarsePointerRef.current ? 6 : 0;
+      const hitRadius = (liveNode.status === 'VISITED' ? 16 : 13) + touchBoost;
       ctx.beginPath();
       ctx.arc(x, y, hitRadius, 0, Math.PI * 2, false);
       ctx.fillStyle = paintColor;
@@ -601,8 +612,56 @@ export function KnowledgeCloud({
         }}
       />
 
-      {/* Floating Legend */}
-      <div className="pointer-events-auto absolute bottom-4 left-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs text-slate-700 shadow-sm backdrop-blur-md dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-200">
+      {/* Floating Legend — Always visible on sm+, collapsible toggle on mobile phones */}
+      <div className="pointer-events-auto absolute bottom-3 left-3 z-10 sm:hidden">
+        {isMobileLegendOpen ? (
+          <div className="w-56 rounded-xl border border-slate-200/95 bg-white/95 p-3 text-xs text-slate-700 shadow-lg backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+                Map Legend
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsMobileLegendOpen(false)}
+                aria-label="Close map legend"
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="space-y-1.5 text-[11px]">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-indigo-600 ring-2 ring-emerald-500 dark:bg-indigo-500 dark:ring-emerald-400" />
+                <span>Mastered</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500 ring-2 ring-amber-400/60" />
+                <span>Review Due (&lt;80%)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-dashed border-sky-600 bg-sky-500/20 dark:border-sky-400" />
+                <span>Scaffold Neighbor</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-dashed border-slate-500 bg-slate-400/15 dark:border-slate-400" />
+                <span>Frontier</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setIsMobileLegendOpen(true)}
+            aria-label="Show map legend"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white/92 px-2.5 py-2 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-indigo-500" />
+            <span>Legend</span>
+          </button>
+        )}
+      </div>
+
+      <div className="pointer-events-auto absolute bottom-4 left-4 hidden flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs text-slate-700 shadow-sm backdrop-blur-md sm:flex dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-200">
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-indigo-600 ring-2 ring-emerald-500 dark:bg-indigo-500 dark:ring-emerald-400" />
           Mastered
@@ -622,7 +681,7 @@ export function KnowledgeCloud({
       </div>
 
       {/* Floating Zoom Controls */}
-      <div className="pointer-events-auto absolute right-4 bottom-4 flex flex-col gap-1.5">
+      <div className="pointer-events-auto absolute right-3 bottom-3 flex flex-col gap-1.5 sm:right-4 sm:bottom-4">
         <button
           type="button"
           onClick={handleZoomIn}

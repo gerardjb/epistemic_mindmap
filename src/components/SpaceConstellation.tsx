@@ -208,10 +208,20 @@ export function SpaceConstellation({
       chargeForce.strength(-420);
     }
 
+    const fitViewport = () => {
+      const currentFg = fgRef.current;
+      if (!currentFg) return;
+      if (graphData.nodes.length <= 1) {
+        const onlyNode = graphData.nodes[0];
+        currentFg.centerAt(onlyNode?.x ?? 0, onlyNode?.y ?? 0, 260);
+        currentFg.zoom(1.45, 260);
+      } else {
+        currentFg.zoomToFit(350, 88);
+      }
+    };
+
     fg.d3ReheatSimulation();
-    const timer = window.setTimeout(() => {
-      fgRef.current?.zoomToFit(350, 88);
-    }, 220);
+    const timer = window.setTimeout(fitViewport, 220);
     return () => window.clearTimeout(timer);
   }, [graphData]);
 
@@ -439,25 +449,27 @@ export function SpaceConstellation({
       />
 
       {/* Top Constellation Toolbar */}
-      <div className="pointer-events-none absolute top-4 right-4 left-4 z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/92 px-3 py-2 text-xs shadow-sm backdrop-blur-md dark:border-slate-800/90 dark:bg-slate-900/90">
-          <Orbit className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-          <span className="font-semibold text-slate-900 dark:text-slate-100">
-            Atlas Constellation
+      <div className="pointer-events-none absolute top-3 right-3 left-3 z-10 flex items-center justify-between gap-2 sm:top-4 sm:right-4 sm:left-4">
+        <div className="pointer-events-auto inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/92 px-2.5 py-2 text-xs shadow-sm backdrop-blur-md sm:gap-2 sm:px-3 dark:border-slate-800/90 dark:bg-slate-900/90">
+          <Orbit className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+          <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+            Constellation
           </span>
           <span className="text-slate-400 dark:text-slate-600">·</span>
-          <span className="text-[11px] text-slate-600 dark:text-slate-300">
-            {constellation.nodes.length} space{constellation.nodes.length === 1 ? '' : 's'} ·{' '}
-            {constellation.explicitLinkCount} portal{constellation.explicitLinkCount === 1 ? '' : 's'} ·{' '}
-            {constellation.semanticLinkCount} semantic cluster
-            {constellation.semanticLinkCount === 1 ? '' : 's'}
+          <span className="shrink-0 text-[11px] text-slate-600 dark:text-slate-300">
+            {constellation.nodes.length} space{constellation.nodes.length === 1 ? '' : 's'}
+            <span className="hidden sm:inline">
+              {' '}· {constellation.explicitLinkCount} portal
+              {constellation.explicitLinkCount === 1 ? '' : 's'} · {constellation.semanticLinkCount}{' '}
+              semantic cluster{constellation.semanticLinkCount === 1 ? '' : 's'}
+            </span>
           </span>
         </div>
 
         <button
           type="button"
           onClick={onOpenNewSpace}
-          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+          className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
         >
           <FolderPlus className="h-3.5 w-3.5" />
           <span>New Space</span>
@@ -662,7 +674,17 @@ export function SpaceConstellation({
         </button>
         <button
           type="button"
-          onClick={() => fgRef.current?.zoomToFit(320, 88)}
+          onClick={() => {
+            const fg = fgRef.current;
+            if (!fg) return;
+            if (graphData.nodes.length <= 1) {
+              const onlyNode = graphData.nodes[0];
+              fg.centerAt(onlyNode?.x ?? 0, onlyNode?.y ?? 0, 260);
+              fg.zoom(1.45, 260);
+            } else {
+              fg.zoomToFit(320, 88);
+            }
+          }}
           aria-label="Fit all spaces to viewport"
           className="rounded-lg p-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
         >

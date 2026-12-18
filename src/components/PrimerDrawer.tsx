@@ -528,7 +528,7 @@ export function PrimerDrawer({
       </div>
 
       {/* Interactive Steering Controls + Follow-Up Composer + Challenge Handoff */}
-      <div className="space-y-2.5 border-t border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/70">
+      <div className="space-y-2.5 border-t border-slate-200 bg-slate-50/80 p-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-slate-950/70">
         {/* One-Click Steering & Visual Request Chips */}
         <div
           className="flex flex-wrap items-center gap-1.5"
@@ -604,7 +604,7 @@ export function PrimerDrawer({
                 : "Ask a follow-up or steer the lesson (e.g., 'Show a map', 'Explain simpler')..."
             }
             aria-label="Steer expository lesson"
-            className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 focus:outline-none disabled:opacity-60 sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 focus:outline-none disabled:opacity-60 sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
           />
           {isSttSupported && (
             <button
@@ -635,21 +635,22 @@ export function PrimerDrawer({
         </div>
 
         {/* Handoff CTA to earn mastery + Inward Prerequisites Escape Hatch */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-stretch gap-2">
           {canRemediate && (
             <button
               type="button"
               disabled={isBusy || !primer || remediation.isLoading}
               onClick={handleRequestPrerequisites}
               title="Too advanced right now? Suggest prerequisite nodes or spin up a dedicated foundations space."
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50"
             >
               {remediation.isLoading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Layers className="h-3.5 w-3.5" />
               )}
-              <span>Need Prerequisites?</span>
+              <span className="sm:hidden">Prerequisites</span>
+              <span className="hidden sm:inline">Need Prerequisites?</span>
             </button>
           )}
           <button
@@ -658,11 +659,14 @@ export function PrimerDrawer({
               stopListening();
               onStartChallenge();
             }}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 sm:gap-2 sm:px-4 dark:bg-indigo-500 dark:hover:bg-indigo-400"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Test Understanding · Launch {sessionContext.sessionMode} Session</span>
-            <ArrowRight className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="sm:hidden">Test Me · {sessionContext.sessionMode}</span>
+            <span className="hidden sm:inline">
+              Test Understanding · Launch {sessionContext.sessionMode} Session
+            </span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
           </button>
         </div>
       </div>

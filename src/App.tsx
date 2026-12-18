@@ -4,11 +4,13 @@ import {
   Compass,
   Download,
   Moon,
+  MoreVertical,
   Orbit,
   Settings2,
   Sparkles,
   Sun,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { ChallengeDrawer } from './components/ChallengeDrawer';
@@ -39,7 +41,9 @@ export function App() {
   const [viewMode, setViewMode] = useState<'space' | 'constellation'>('space');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isCreateSpaceOpen, setIsCreateSpaceOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const [createSpaceInitialTopic, setCreateSpaceInitialTopic] = useState('');
   const [createSpaceInitialFocus, setCreateSpaceInitialFocus] = useState('');
   const [createSpaceInitialAudience, setCreateSpaceInitialAudience] = useState<
@@ -135,6 +139,24 @@ export function App() {
   useEffect(() => {
     setDistalNudge(null);
   }, [activeGraph.id, activeProfile.profileId]);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target as Node)) {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsMobileMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isMobileMenuOpen]);
 
   const existingNodeIds = useMemo(
     () => activeGraph.nodes.map((node) => node.id),
@@ -251,15 +273,17 @@ export function App() {
   };
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
-      <header className="z-10 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white/90 px-4 py-2.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-xs dark:bg-indigo-500">
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+      <header className="z-20 flex items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 backdrop-blur-md sm:flex-wrap sm:gap-3 sm:px-4 sm:py-2.5 dark:border-slate-800 dark:bg-slate-900/90">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial sm:gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-xs dark:bg-indigo-500">
             <Compass className="h-4.5 w-4.5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold tracking-tight">Epistemic Atlas</h1>
+          <div className="min-w-0 flex-1 sm:flex-initial">
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <h1 className="hidden text-sm font-semibold tracking-tight sm:inline">
+                Epistemic Atlas
+              </h1>
               <SpaceSwitcher
                 graphs={graphs}
                 activeGraph={activeGraph}
@@ -288,38 +312,45 @@ export function App() {
                   });
                 }}
                 aria-pressed={viewMode === 'constellation'}
+                aria-label={
+                  viewMode === 'constellation'
+                    ? 'Return to active knowledge space'
+                    : 'All knowledge spaces constellation view'
+                }
                 title={
                   viewMode === 'constellation'
                     ? 'Return to the active knowledge space'
                     : 'Zoom out to see all knowledge spaces and their links'
                 }
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition sm:py-0.5 ${
                   viewMode === 'constellation'
                     ? 'border-indigo-500 bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 dark:border-indigo-400 dark:bg-indigo-500'
                     : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-indigo-500/50 dark:hover:text-indigo-300'
                 }`}
               >
-                <Orbit className="h-3 w-3" />
+                <Orbit className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                 <span className="hidden sm:inline">
                   {viewMode === 'constellation' ? 'Back to Space' : 'All Spaces'}
                 </span>
               </button>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="hidden text-[11px] text-slate-500 sm:block dark:text-slate-400">
               {summaryStats.masteredCount} mastered · {summaryStats.reviewDueCount} review due ·{' '}
               {summaryStats.scaffoldCount} scaffold · {summaryStats.frontierCount} frontier
             </p>
           </div>
         </div>
 
-        <ProfileSwitcher
-          profiles={profiles}
-          activeProfileId={activeProfile.profileId}
-          onSelectProfile={(profileId) => void selectProfile(profileId)}
-          onOpenProfileManager={() => setIsProfileModalOpen(true)}
-        />
+        <div className="hidden md:block">
+          <ProfileSwitcher
+            profiles={profiles}
+            activeProfileId={activeProfile.profileId}
+            onSelectProfile={(profileId) => void selectProfile(profileId)}
+            onOpenProfileManager={() => setIsProfileModalOpen(true)}
+          />
+        </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <input
             ref={fileInputRef}
             type="file"
@@ -332,27 +363,27 @@ export function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="hidden items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             title="Import a portable .json knowledge cartridge"
           >
             <Upload className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Import</span>
+            <span className="hidden lg:inline">Import</span>
           </button>
 
           <button
             type="button"
             onClick={exportActiveCartridge}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="hidden items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             title="Export stripped .json cartridge (no embeddings or API keys)"
           >
             <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Export</span>
+            <span className="hidden lg:inline">Export</span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsSettingsOpen(true)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium shadow-xs transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-medium shadow-xs transition sm:px-2.5 ${
               hasActiveApiKey
                 ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                 : 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/50 dark:bg-amber-950/40 dark:text-amber-300'
@@ -360,27 +391,125 @@ export function App() {
             aria-label="Open AI provider and BYOK settings"
           >
             <Settings2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>{activeProviderMeta.shortLabel}</span>
+            <span className="max-w-[76px] truncate sm:max-w-none">{activeProviderMeta.shortLabel}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setTheme((prev) => nextTheme(prev))}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="hidden items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             aria-label="Toggle light and dark theme"
           >
             {theme === 'dark' ? (
               <>
                 <Sun className="h-3.5 w-3.5 text-amber-400" />
-                <span className="hidden sm:inline">Light</span>
+                <span className="hidden lg:inline">Light</span>
               </>
             ) : (
               <>
                 <Moon className="h-3.5 w-3.5 text-indigo-600" />
-                <span className="hidden sm:inline">Dark</span>
+                <span className="hidden lg:inline">Dark</span>
               </>
             )}
           </button>
+
+          {/* Compact Overflow Menu for Mobile / Narrow Viewports */}
+          <div ref={mobileMenuRef} className="relative md:hidden">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+              aria-expanded={isMobileMenuOpen}
+              aria-haspopup="menu"
+              aria-label="More atlas options"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <MoreVertical className="h-4 w-4" />
+            </button>
+
+            {isMobileMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Atlas menu"
+                className="absolute top-full right-0 z-40 mt-2 w-60 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 text-xs shadow-xl dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="border-b border-slate-100 px-2.5 py-2 dark:border-slate-800">
+                  <div className="text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
+                    Active Profile
+                  </div>
+                  <div className="mt-0.5 truncate font-semibold text-slate-800 dark:text-slate-100">
+                    {activeProfile.name}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    {summaryStats.masteredCount} mastered · {summaryStats.reviewDueCount} review ·{' '}
+                    {summaryStats.totalNodes} nodes
+                  </div>
+                </div>
+
+                <div className="space-y-0.5 py-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      setIsProfileModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Users className="h-3.5 w-3.5 text-indigo-500" />
+                    <span>Switch / Manage Profiles</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 sm:hidden dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Import Cartridge (.json)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      exportActiveCartridge();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 sm:hidden dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Export Cartridge (.json)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      setTheme((prev) => nextTheme(prev));
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 sm:hidden dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    {theme === 'dark' ? (
+                      <>
+                        <Sun className="h-3.5 w-3.5 text-amber-400" />
+                        <span>Switch to Light Theme</span>
+                      </>
+                    ) : (
+                      <>
+                        <Moon className="h-3.5 w-3.5 text-indigo-500" />
+                        <span>Switch to Dark Theme</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
