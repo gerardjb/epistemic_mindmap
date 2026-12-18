@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  ArrowLeft,
   Compass,
   Download,
   Moon,
   Settings2,
+  Sparkles,
   Sun,
   Upload,
   X,
@@ -17,11 +19,13 @@ import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
+import { SpaceSwitcher } from './components/SpaceSwitcher';
 import { WelcomeBanner } from './components/WelcomeBanner';
 import {
   MAX_CARTRIDGE_JSON_BYTES,
   type AudienceLevel,
   type RemediationSpaceSuggestion,
+  type SpaceLinkRelation,
 } from './schema';
 import { buildDiagnosticSnapshot } from './services/diagnostics';
 import { applyTheme, getInitialTheme, nextTheme, type Theme } from './services/theme';
@@ -39,6 +43,13 @@ export function App() {
     AudienceLevel | undefined
   >(undefined);
   const [createSpaceDefaultSyncProfile, setCreateSpaceDefaultSyncProfile] = useState(false);
+  const [createSpaceParentLink, setCreateSpaceParentLink] = useState<{
+    targetGraphId: string;
+    targetNodeId?: string;
+    targetNodeLabel?: string;
+    relation: SpaceLinkRelation;
+    note?: string;
+  } | null>(null);
   const [distalNudge, setDistalNudge] = useState<DistalTopicNudge | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -48,6 +59,8 @@ export function App() {
     profiles,
     activeProfile,
     graphs,
+    graphSummaries,
+    spaceLinks,
     activeGraph,
     nodeMetrics,
     summaryStats,
@@ -74,6 +87,8 @@ export function App() {
     loadStarterCartridgeIntoProfile,
     resetActiveGraphToStarter,
     selectCartridge,
+    linkSpaces,
+    unlinkSpaces,
     selectNode,
     openChallengeForNode,
     closeChallenge,
@@ -126,17 +141,61 @@ export function App() {
     [activeGraph.nodes],
   );
 
+  // Outgoing foundations/prerequisite link for Return Breadcrumb when viewing a child space
+  const activeReturnLink = useMemo(() => {
+    return (
+      spaceLinks.find(
+        (link) =>
+          link.sourceGraphId === activeGraph.id &&
+          (link.relation === 'remediates' || link.relation === 'prerequisite'),
+      ) ?? null
+    );
+  }, [activeGraph.id, spaceLinks]);
+
+  const activeReturnParentSummary = activeReturnLink
+    ? graphSummaries.get(activeReturnLink.targetGraphId) ?? null
+    : null;
+
+  const isFoundationsReadyToReturn =
+    Boolean(activeReturnLink) &&
+    summaryStats.totalNodes > 0 &&
+    summaryStats.masteredCount > 0 &&
+    summaryStats.masteredCount / summaryStats.totalNodes >= 0.6;
+
+  // Incoming linked Foundations spaces anchored to the currently selected node
+  const selectedNodeLinkedSpaces = useMemo(() => {
+    if (!selectedNode) return [];
+    return spaceLinks
+      .filter(
+        (link) =>
+          link.targetGraphId === activeGraph.id && link.targetNodeId === selectedNode.id,
+      )
+      .map((link) => {
+        const summary = graphSummaries.get(link.sourceGraphId);
+        return summary ? { link, summary } : null;
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  }, [activeGraph.id, graphSummaries, selectedNode, spaceLinks]);
+
   const openCreateSpaceModal = (draft?: {
     topic?: string;
     focusContext?: string;
     audienceLevel?: AudienceLevel;
     syncProfile?: boolean;
+    parentLink?: {
+      targetGraphId: string;
+      targetNodeId?: string;
+      targetNodeLabel?: string;
+      relation: SpaceLinkRelation;
+      note?: string;
+    } | null;
   }) => {
     setDistalNudge(null);
     setCreateSpaceInitialTopic(draft?.topic ?? '');
     setCreateSpaceInitialFocus(draft?.focusContext ?? '');
     setCreateSpaceInitialAudience(draft?.audienceLevel);
     setCreateSpaceDefaultSyncProfile(Boolean(draft?.syncProfile));
+    setCreateSpaceParentLink(draft?.parentLink ?? null);
     setIsCreateSpaceOpen(true);
   };
 
@@ -146,6 +205,13 @@ export function App() {
       focusContext: suggestion.focusContext,
       audienceLevel: suggestion.suggestedAudienceLevel,
       syncProfile: suggestion.suggestedAudienceLevel !== activeProfile.audienceLevel,
+      parentLink: {
+        targetGraphId: activeGraph.id,
+        targetNodeId: selectedNode?.id,
+        targetNodeLabel: selectedNode?.label,
+        relation: 'remediates',
+        note: suggestion.rationale,
+      },
     });
   };
 
@@ -189,9 +255,16 @@ export function App() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-sm font-semibold tracking-tight">Epistemic Atlas</h1>
-              <span className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 md:inline dark:bg-slate-800 dark:text-slate-300">
-                {activeGraph.title}
-              </span>
+              <SpaceSwitcher
+                graphs={graphs}
+                activeGraph={activeGraph}
+                graphSummaries={graphSummaries}
+                spaceLinks={spaceLinks}
+                onSelectGraph={selectCartridge}
+                onLinkSpaces={linkSpaces}
+                onUnlinkSpaces={unlinkSpaces}
+                onOpenNewSpace={() => openCreateSpaceModal()}
+              />
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {summaryStats.masteredCount} mastered · {summaryStats.reviewDueCount} review due ·{' '}
@@ -271,6 +344,48 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {activeReturnLink && activeReturnParentSummary && (
+        <div
+          role="navigation"
+          aria-label="Return to linked parent space"
+          className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs ${
+            isFoundationsReadyToReturn
+              ? 'border-emerald-200 bg-emerald-50/90 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/45 dark:text-emerald-200'
+              : 'border-indigo-200/80 bg-indigo-50/75 text-indigo-950 dark:border-indigo-500/30 dark:bg-indigo-950/40 dark:text-indigo-200'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              void selectCartridge(activeReturnLink.targetGraphId, {
+                selectNodeId: activeReturnLink.targetNodeId ?? null,
+              })
+            }
+            className="inline-flex items-center gap-1.5 font-semibold underline-offset-2 hover:underline"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              Return to{' '}
+              {activeReturnLink.targetNodeLabel
+                ? `${activeReturnLink.targetNodeLabel} (${activeReturnParentSummary.title})`
+                : activeReturnParentSummary.title}
+            </span>
+          </button>
+          {isFoundationsReadyToReturn ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
+              <Sparkles className="h-3 w-3" />
+              <span>
+                Foundations ready ({summaryStats.masteredCount}/{summaryStats.totalNodes} mastered)
+              </span>
+            </span>
+          ) : (
+            <span className="text-[11px] opacity-80">
+              Foundations space · {summaryStats.masteredCount}/{summaryStats.totalNodes} mastered
+            </span>
+          )}
+        </div>
+      )}
 
       {(statusNotice || importError) && (
         <div
@@ -354,6 +469,8 @@ export function App() {
               sessionContext={selectedSessionContext}
               sessionHistory={selectedNodeSessions}
               visitedNodes={visitedNodes}
+              linkedSpaces={selectedNodeLinkedSpaces}
+              onOpenLinkedSpace={(graphId) => void selectCartridge(graphId)}
               isSpawningBridge={isSpawningBridge}
               onSpawnBridge={async ({ anchorNodeId, stepCount }) => {
                 const result = await spawnBridgeToNode({
@@ -440,6 +557,7 @@ export function App() {
             modelId: activeModelId,
             apiKey: getApiKey(activeProvider),
             signal,
+            ...(createSpaceParentLink ? { linkToParent: createSpaceParentLink } : {}),
           });
           if (alsoUpdateProfileAudience && audienceLevel !== activeProfile.audienceLevel) {
             await updateActiveProfileAudienceLevel(audienceLevel);

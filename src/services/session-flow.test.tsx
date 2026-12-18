@@ -971,4 +971,83 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.activeGraph.nodes.every((n) => n.status === 'UNVISITED')).toBe(true);
     expect(latestAtlas.activeProfile.audienceLevel).toBe('adult_general');
   });
+
+  it('auto-links remediation spaces, supports returning directly to the parent node, and manages manual SpaceLinks', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const parentGraphId = latestAtlas.activeGraph.id;
+    const parentNodeId = 'self_attention_transformers';
+
+    // Create a Foundations Space automatically linked back to the parent graph + node
+    let foundationsGraph!: Awaited<ReturnType<typeof latestAtlas.createGeneratedCartridge>>;
+    await act(async () => {
+      foundationsGraph = await latestAtlas.createGeneratedCartridge({
+        topic: 'Linear Algebra Foundations',
+        audienceLevel: 'adult_general',
+        nodeCount: 8,
+        providerId: 'mock',
+        linkToParent: {
+          targetGraphId: parentGraphId,
+          targetNodeId: parentNodeId,
+          targetNodeLabel: 'Self-Attention & Transformers',
+          relation: 'remediates',
+        },
+      });
+    });
+    await flushPromises(4);
+
+    expect(latestAtlas.activeGraph.id).toBe(foundationsGraph.id);
+    expect(latestAtlas.spaceLinks).toHaveLength(1);
+    expect(latestAtlas.spaceLinks[0]?.sourceGraphId).toBe(foundationsGraph.id);
+    expect(latestAtlas.spaceLinks[0]?.targetGraphId).toBe(parentGraphId);
+    expect(latestAtlas.spaceLinks[0]?.targetNodeId).toBe(parentNodeId);
+    expect(latestAtlas.graphSummaries.get(foundationsGraph.id)?.totalNodes).toBe(8);
+
+    // Return portal switches back to parent graph AND highlights parentNodeId
+    await act(async () => {
+      await latestAtlas.selectCartridge(parentGraphId, { selectNodeId: parentNodeId });
+    });
+    await flushPromises(2);
+    expect(latestAtlas.activeGraph.id).toBe(parentGraphId);
+    expect(latestAtlas.selectedNodeId).toBe(parentNodeId);
+
+    // Manual link deduplicates identical pair and unlink removes it cleanly
+    const manualLink = await act(async () =>
+      latestAtlas.linkSpaces({
+        sourceGraphId: parentGraphId,
+        targetGraphId: foundationsGraph.id,
+        relation: 'related',
+      }),
+    );
+    expect(manualLink).not.toBeNull();
+    expect(latestAtlas.spaceLinks).toHaveLength(2);
+
+    const dupLink = await act(async () =>
+      latestAtlas.linkSpaces({
+        sourceGraphId: parentGraphId,
+        targetGraphId: foundationsGraph.id,
+        relation: 'related',
+      }),
+    );
+    expect(dupLink?.id).toBe(manualLink?.id);
+    expect(latestAtlas.spaceLinks).toHaveLength(2);
+
+    await act(async () => {
+      await latestAtlas.unlinkSpaces(manualLink!.id);
+    });
+    expect(latestAtlas.spaceLinks).toHaveLength(1);
+  });
 });

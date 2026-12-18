@@ -4,10 +4,12 @@ import {
   NodePrimerSchema,
   ProfileMetadataSchema,
   SessionRecordSchema,
+  SpaceLinkSchema,
   type KnowledgeGraph,
   type NodePrimer,
   type ProfileMetadata,
   type SessionRecord,
+  type SpaceLink,
 } from '../schema';
 
 export type StoredGraphRecord = {
@@ -48,6 +50,7 @@ export class EpistemicAtlasDB extends Dexie {
   graphs!: Table<StoredGraphRecord, [string, string]>;
   sessions!: EntityTable<SessionRecord, 'id'>;
   primers!: Table<StoredPrimerRecord, [string, string, string]>;
+  spaceLinks!: EntityTable<SpaceLink, 'id'>;
 
   constructor(databaseName = resolveConfiguredDatabaseName()) {
     super(databaseName);
@@ -66,6 +69,13 @@ export class EpistemicAtlasDB extends Dexie {
       graphs: '[profileId+id], profileId, updatedAt',
       sessions: 'id, profileId, [profileId+graphId], targetNodeId, completedAt',
       primers: '[profileId+graphId+nodeId], profileId, [profileId+graphId], updatedAt',
+    });
+    this.version(4).stores({
+      profiles: 'profileId, name, createdAt, updatedAt',
+      graphs: '[profileId+id], profileId, updatedAt',
+      sessions: 'id, profileId, [profileId+graphId], targetNodeId, completedAt',
+      primers: '[profileId+graphId+nodeId], profileId, [profileId+graphId], updatedAt',
+      spaceLinks: 'id, profileId, sourceGraphId, targetGraphId, createdAt',
     });
   }
 }
@@ -93,6 +103,9 @@ export type AtlasPersistenceStore = {
   ): Promise<NodePrimer | undefined>;
   savePrimerForNode(profileId: string, graphId: string, primer: NodePrimer): Promise<NodePrimer>;
   deletePrimerForNode(profileId: string, graphId: string, nodeId: string): Promise<void>;
+  listSpaceLinksForProfile(profileId: string): Promise<SpaceLink[]>;
+  saveSpaceLink(link: SpaceLink): Promise<SpaceLink>;
+  deleteSpaceLink(linkId: string): Promise<void>;
   deleteNodeArtifacts(profileId: string, graphId: string, nodeId: string): Promise<void>;
   deleteGraphArtifacts(profileId: string, graphId: string): Promise<void>;
   ensureSeededProfiles(
@@ -241,12 +254,13 @@ class DexieAtlasStore implements AtlasPersistenceStore {
   async deleteProfile(profileId: string): Promise<void> {
     await this.db.transaction(
       'rw',
-      [this.db.profiles, this.db.graphs, this.db.sessions, this.db.primers],
+      [this.db.profiles, this.db.graphs, this.db.sessions, this.db.primers, this.db.spaceLinks],
       async () => {
         await this.db.profiles.delete(profileId);
         await this.db.graphs.where('profileId').equals(profileId).delete();
         await this.db.sessions.where('profileId').equals(profileId).delete();
         await this.db.primers.where('profileId').equals(profileId).delete();
+        await this.db.spaceLinks.where('profileId').equals(profileId).delete();
       },
     );
   }
@@ -275,11 +289,16 @@ class DexieAtlasStore implements AtlasPersistenceStore {
   async deleteGraphForProfile(profileId: string, graphId: string): Promise<void> {
     await this.db.transaction(
       'rw',
-      [this.db.graphs, this.db.sessions, this.db.primers],
+      [this.db.graphs, this.db.sessions, this.db.primers, this.db.spaceLinks],
       async () => {
         await this.db.graphs.delete([profileId, graphId]);
         await this.db.sessions.where('[profileId+graphId]').equals([profileId, graphId]).delete();
         await this.db.primers.where('[profileId+graphId]').equals([profileId, graphId]).delete();
+        await this.db.spaceLinks
+          .where('profileId')
+          .equals(profileId)
+          .filter((row) => row.sourceGraphId === graphId || row.targetGraphId === graphId)
+          .delete();
       },
     );
   }
@@ -334,6 +353,21 @@ class DexieAtlasStore implements AtlasPersistenceStore {
     await this.db.primers.delete([profileId, graphId, nodeId]);
   }
 
+  async listSpaceLinksForProfile(profileId: string): Promise<SpaceLink[]> {
+    const rows = await this.db.spaceLinks.where('profileId').equals(profileId).sortBy('createdAt');
+    return rows.map((row) => SpaceLinkSchema.parse(row));
+  }
+
+  async saveSpaceLink(link: SpaceLink): Promise<SpaceLink> {
+    const parsed = SpaceLinkSchema.parse(link);
+    await this.db.spaceLinks.put(parsed);
+    return parsed;
+  }
+
+  async deleteSpaceLink(linkId: string): Promise<void> {
+    await this.db.spaceLinks.delete(linkId);
+  }
+
   async deleteNodeArtifacts(profileId: string, graphId: string, nodeId: string): Promise<void> {
     await this.db.transaction('rw', [this.db.sessions, this.db.primers], async () => {
       await this.db.primers.delete([profileId, graphId, nodeId]);
@@ -362,12 +396,13 @@ class DexieAtlasStore implements AtlasPersistenceStore {
   async clearAll(): Promise<void> {
     await this.db.transaction(
       'rw',
-      [this.db.profiles, this.db.graphs, this.db.sessions, this.db.primers],
+      [this.db.profiles, this.db.graphs, this.db.sessions, this.db.primers, this.db.spaceLinks],
       async () => {
         await this.db.profiles.clear();
         await this.db.graphs.clear();
         await this.db.sessions.clear();
         await this.db.primers.clear();
+        await this.db.spaceLinks.clear();
       },
     );
   }
@@ -379,6 +414,7 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
   private readonly graphs = new Map<string, StoredGraphRecord>();
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly primers = new Map<string, StoredPrimerRecord>();
+  private readonly spaceLinks = new Map<string, SpaceLink>();
 
   private graphKey(profileId: string, graphId: string): string {
     return `${profileId}::${graphId}`;
@@ -422,6 +458,11 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
         this.primers.delete(key);
       }
     }
+    for (const [id, link] of this.spaceLinks.entries()) {
+      if (link.profileId === profileId) {
+        this.spaceLinks.delete(id);
+      }
+    }
   }
 
   async listGraphsForProfile(profileId: string): Promise<KnowledgeGraph[]> {
@@ -453,6 +494,14 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
   async deleteGraphForProfile(profileId: string, graphId: string): Promise<void> {
     this.graphs.delete(this.graphKey(profileId, graphId));
     await this.deleteGraphArtifacts(profileId, graphId);
+    for (const [id, link] of this.spaceLinks.entries()) {
+      if (
+        link.profileId === profileId &&
+        (link.sourceGraphId === graphId || link.targetGraphId === graphId)
+      ) {
+        this.spaceLinks.delete(id);
+      }
+    }
   }
 
   async saveSessionRecord(record: SessionRecord): Promise<SessionRecord> {
@@ -503,6 +552,23 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
     this.primers.delete(this.primerKey(profileId, graphId, nodeId));
   }
 
+  async listSpaceLinksForProfile(profileId: string): Promise<SpaceLink[]> {
+    return Array.from(this.spaceLinks.values())
+      .filter((link) => link.profileId === profileId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((link) => SpaceLinkSchema.parse(structuredClone(link)));
+  }
+
+  async saveSpaceLink(link: SpaceLink): Promise<SpaceLink> {
+    const parsed = SpaceLinkSchema.parse(structuredClone(link));
+    this.spaceLinks.set(parsed.id, parsed);
+    return parsed;
+  }
+
+  async deleteSpaceLink(linkId: string): Promise<void> {
+    this.spaceLinks.delete(linkId);
+  }
+
   async deleteNodeArtifacts(profileId: string, graphId: string, nodeId: string): Promise<void> {
     this.primers.delete(this.primerKey(profileId, graphId, nodeId));
     for (const [id, session] of this.sessions.entries()) {
@@ -541,6 +607,7 @@ class MemoryAtlasStore implements AtlasPersistenceStore {
     this.graphs.clear();
     this.sessions.clear();
     this.primers.clear();
+    this.spaceLinks.clear();
   }
 }
 
