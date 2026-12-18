@@ -7,6 +7,7 @@ import {
   addBridgePathToGraph,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
+  addPrerequisiteChainToGraph,
   applyCartographerDiffToGraph,
   assessTopicFitInGraph,
   buildNodeEmbeddingText,
@@ -19,6 +20,7 @@ import {
   removeNodeFromGraph,
   type AddBridgePathResult,
   type AddFreeformTopicResult,
+  type AddPrerequisiteChainResult,
   type ComputedNodeMetrics,
   type NodeVisualCategory,
   type TopicGraphFitAssessment,
@@ -816,6 +818,39 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     [store],
   );
 
+  /**
+   * Deterministically inserts an ordered staircase of inward prerequisite nodes
+   * (`P1 -> P2 -> ... -> Pk -> targetNodeId`) onto the active graph, even on a 100% naive map
+   * with zero visited anchors, and persists to IndexedDB.
+   */
+  const addPrerequisiteChainToActiveGraph = useCallback(
+    async (
+      targetNodeId: string,
+      prerequisites: readonly CandidateNode[],
+    ): Promise<AddPrerequisiteChainResult> => {
+      const targetProfileId = activeProfileRef.current.profileId;
+      const currentGraph = activeGraphRef.current;
+      const targetNode = currentGraph.nodes.find((n) => n.id === targetNodeId);
+
+      const result = addPrerequisiteChainToGraph(currentGraph, targetNodeId, prerequisites);
+      activeGraphRef.current = result.graph;
+      setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
+      await store.saveGraphForProfile(targetProfileId, result.graph);
+
+      if (result.addedNodeIds.length > 0 && targetNode) {
+        setStatusNotice({
+          type: 'success',
+          message: `Added ${result.addedNodeIds.length} prerequisite foundation node${
+            result.addedNodeIds.length === 1 ? '' : 's'
+          } leading into "${targetNode.label}".`,
+        });
+      }
+
+      return result;
+    },
+    [store],
+  );
+
   const removeNode = useCallback(
     async (nodeId: string): Promise<KnowledgeGraph> => {
       const currentGraph = activeGraphRef.current;
@@ -1301,6 +1336,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     closePrimer,
     applySessionEvaluation,
     addProposedCandidatesToGraph,
+    addPrerequisiteChainToActiveGraph,
     removeNode,
     spawnBridgeToNode,
     exploreFreeformTopic,

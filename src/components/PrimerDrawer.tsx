@@ -7,6 +7,7 @@ import {
   Clock,
   GitFork,
   Globe2,
+  Layers,
   Lightbulb,
   LineChart,
   Loader2,
@@ -21,10 +22,19 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { AudienceLevel, ProviderId, SessionContext, VisualBlockType } from '../schema';
+import type {
+  AudienceLevel,
+  CandidateNode,
+  ProviderId,
+  RemediationSpaceSuggestion,
+  SessionContext,
+  VisualBlockType,
+} from '../schema';
 import { usePrimer, type AtlasPersistenceStore } from '../services/usePrimer';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
+import { useRemediation } from '../services/useRemediation';
 import { useVoiceMode } from '../services/useVoiceMode';
+import { RemediationPlanPanel } from './RemediationPlanPanel';
 import { RichMessageContent } from './RichMessageContent';
 
 const AUDIENCE_BADGE: Record<AudienceLevel, string> = {
@@ -106,11 +116,22 @@ export type PrimerDrawerProps = {
   profileId: string;
   graphId: string;
   sessionContext: SessionContext;
+  existingNodeIds?: readonly string[];
   providerId: ProviderId;
   modelId: string;
   apiKey: string | null;
   store?: AtlasPersistenceStore;
   mockChunkDelayMs?: number;
+  onAddPrerequisiteNodes?: (
+    targetNodeId: string,
+    candidates: readonly CandidateNode[],
+  ) => Promise<unknown>;
+  onAddPrerequisiteChain?: (
+    targetNodeId: string,
+    prerequisites: readonly CandidateNode[],
+  ) => Promise<{ addedNodeIds: string[]; chainNodeIds: string[] }>;
+  onLaunchFoundationsSpace?: (suggestion: RemediationSpaceSuggestion) => void;
+  onSelectNode?: (nodeId: string) => void;
   onStartChallenge: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
@@ -120,11 +141,16 @@ export function PrimerDrawer({
   profileId,
   graphId,
   sessionContext,
+  existingNodeIds = [],
   providerId,
   modelId,
   apiKey,
   store,
   mockChunkDelayMs,
+  onAddPrerequisiteNodes,
+  onAddPrerequisiteChain,
+  onLaunchFoundationsSpace,
+  onSelectNode,
   onStartChallenge,
   onOpenSettings,
   onClose,
@@ -168,11 +194,37 @@ export function PrimerDrawer({
     mockChunkDelayMs,
   });
 
+  const remediation = useRemediation({
+    sessionContext,
+    origin: 'primer',
+    existingNodeIds,
+    providerId,
+    modelId,
+    apiKey,
+  });
+
   useEffect(() => {
-    if (followUps.length > 0 || isFollowUpStreaming) {
+    if (followUps.length > 0 || isFollowUpStreaming || remediation.plan || remediation.isLoading) {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [followUps.length, isFollowUpStreaming, streamingFollowUp]);
+  }, [
+    followUps.length,
+    isFollowUpStreaming,
+    streamingFollowUp,
+    remediation.plan,
+    remediation.isLoading,
+  ]);
+
+  const canRemediate = Boolean(
+    onAddPrerequisiteNodes && onAddPrerequisiteChain && onLaunchFoundationsSpace,
+  );
+
+  const handleRequestPrerequisites = () => {
+    const learnerQuestions = followUps
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content);
+    void remediation.requestPlan({ learnerQuestions });
+  };
 
   const providerMeta = PROVIDER_CATALOG[providerId];
   const visibleMarkdown = primer?.markdownBody ?? streamingBody;
@@ -441,6 +493,37 @@ export function PrimerDrawer({
           </div>
         )}
 
+        {canRemediate && (remediation.isLoading || remediation.error || remediation.plan) && (
+          <RemediationPlanPanel
+            plan={remediation.plan}
+            isLoading={remediation.isLoading}
+            error={remediation.error}
+            isMissingKeyError={remediation.isMissingKeyError}
+            existingNodeIds={existingNodeIds}
+            onRetry={handleRequestPrerequisites}
+            onCancel={remediation.cancel}
+            onOpenSettings={onOpenSettings}
+            onAddSinglePrerequisite={(candidate) =>
+              onAddPrerequisiteNodes!(sessionContext.targetNode.id, [candidate])
+            }
+            onAddAllPrerequisites={(prerequisites) =>
+              onAddPrerequisiteChain!(sessionContext.targetNode.id, prerequisites)
+            }
+            onLaunchFoundationsSpace={(suggestion) => {
+              stopListening();
+              onLaunchFoundationsSpace!(suggestion);
+            }}
+            onJumpToNode={
+              onSelectNode
+                ? (nodeId) => {
+                    stopListening();
+                    onSelectNode(nodeId);
+                  }
+                : undefined
+            }
+          />
+        )}
+
         <div ref={scrollEndRef} />
       </div>
 
@@ -551,19 +634,37 @@ export function PrimerDrawer({
           </button>
         </div>
 
-        {/* Handoff CTA to earn mastery */}
-        <button
-          type="button"
-          onClick={() => {
-            stopListening();
-            onStartChallenge();
-          }}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          <span>Test Understanding · Launch {sessionContext.sessionMode} Session</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        {/* Handoff CTA to earn mastery + Inward Prerequisites Escape Hatch */}
+        <div className="flex flex-wrap items-center gap-2">
+          {canRemediate && (
+            <button
+              type="button"
+              disabled={isBusy || !primer || remediation.isLoading}
+              onClick={handleRequestPrerequisites}
+              title="Too advanced right now? Suggest prerequisite nodes or spin up a dedicated foundations space."
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50"
+            >
+              {remediation.isLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Layers className="h-3.5 w-3.5" />
+              )}
+              <span>Need Prerequisites?</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              stopListening();
+              onStartChallenge();
+            }}
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Test Understanding · Launch {sessionContext.sessionMode} Session</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
     </aside>
   );

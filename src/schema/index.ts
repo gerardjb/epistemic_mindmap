@@ -4,3 +4,4 @@ export * from './migrations';
 export * from './provider';
 export * from './primer';
 export * from './cartridge';
+export * from './remediation';

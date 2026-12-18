@@ -18,7 +18,11 @@ import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { WelcomeBanner } from './components/WelcomeBanner';
-import { MAX_CARTRIDGE_JSON_BYTES } from './schema';
+import {
+  MAX_CARTRIDGE_JSON_BYTES,
+  type AudienceLevel,
+  type RemediationSpaceSuggestion,
+} from './schema';
 import { buildDiagnosticSnapshot } from './services/diagnostics';
 import { applyTheme, getInitialTheme, nextTheme, type Theme } from './services/theme';
 import { useAtlasState } from './services/useAtlasState';
@@ -30,6 +34,11 @@ export function App() {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isCreateSpaceOpen, setIsCreateSpaceOpen] = useState(false);
   const [createSpaceInitialTopic, setCreateSpaceInitialTopic] = useState('');
+  const [createSpaceInitialFocus, setCreateSpaceInitialFocus] = useState('');
+  const [createSpaceInitialAudience, setCreateSpaceInitialAudience] = useState<
+    AudienceLevel | undefined
+  >(undefined);
+  const [createSpaceDefaultSyncProfile, setCreateSpaceDefaultSyncProfile] = useState(false);
   const [distalNudge, setDistalNudge] = useState<DistalTopicNudge | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -72,6 +81,7 @@ export function App() {
     closePrimer,
     applySessionEvaluation,
     addProposedCandidatesToGraph,
+    addPrerequisiteChainToActiveGraph,
     removeNode,
     spawnBridgeToNode,
     exploreFreeformTopic,
@@ -115,6 +125,35 @@ export function App() {
     () => activeGraph.nodes.filter((node) => node.status === 'VISITED'),
     [activeGraph.nodes],
   );
+
+  const openCreateSpaceModal = (draft?: {
+    topic?: string;
+    focusContext?: string;
+    audienceLevel?: AudienceLevel;
+    syncProfile?: boolean;
+  }) => {
+    setDistalNudge(null);
+    setCreateSpaceInitialTopic(draft?.topic ?? '');
+    setCreateSpaceInitialFocus(draft?.focusContext ?? '');
+    setCreateSpaceInitialAudience(draft?.audienceLevel);
+    setCreateSpaceDefaultSyncProfile(Boolean(draft?.syncProfile));
+    setIsCreateSpaceOpen(true);
+  };
+
+  const handleLaunchFoundationsSpace = (suggestion: RemediationSpaceSuggestion) => {
+    openCreateSpaceModal({
+      topic: suggestion.topic,
+      focusContext: suggestion.focusContext,
+      audienceLevel: suggestion.suggestedAudienceLevel,
+      syncProfile: suggestion.suggestedAudienceLevel !== activeProfile.audienceLevel,
+    });
+  };
+
+  const handleJumpToPrerequisiteNode = (nodeId: string) => {
+    closePrimer();
+    closeChallenge();
+    selectNode(nodeId);
+  };
 
   const handleImportFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -278,16 +317,8 @@ export function App() {
                 setDistalNudge(null);
               }
             }}
-            onOpenNewSpace={() => {
-              setDistalNudge(null);
-              setCreateSpaceInitialTopic('');
-              setIsCreateSpaceOpen(true);
-            }}
-            onCreateSpaceFromNudge={(topic) => {
-              setDistalNudge(null);
-              setCreateSpaceInitialTopic(topic);
-              setIsCreateSpaceOpen(true);
-            }}
+            onOpenNewSpace={() => openCreateSpaceModal()}
+            onCreateSpaceFromNudge={(topic) => openCreateSpaceModal({ topic })}
             onAddDistalHereAnyway={async (nudge) => {
               setDistalNudge(null);
               await exploreFreeformTopic(nudge.topic, {
@@ -348,9 +379,14 @@ export function App() {
             profileId={activeProfile.profileId}
             graphId={activeGraph.id}
             sessionContext={selectedSessionContext}
+            existingNodeIds={existingNodeIds}
             providerId={activeProvider}
             modelId={activeModelId}
             apiKey={getApiKey(activeProvider)}
+            onAddPrerequisiteNodes={addProposedCandidatesToGraph}
+            onAddPrerequisiteChain={addPrerequisiteChainToActiveGraph}
+            onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
+            onSelectNode={handleJumpToPrerequisiteNode}
             onStartChallenge={() => openChallengeForNode(selectedNode.id)}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onClose={closePrimer}
@@ -366,6 +402,9 @@ export function App() {
             apiKey={getApiKey(activeProvider)}
             onCommitEvaluation={applySessionEvaluation}
             onAddCandidates={addProposedCandidatesToGraph}
+            onAddPrerequisiteChain={addPrerequisiteChainToActiveGraph}
+            onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
+            onSelectNode={handleJumpToPrerequisiteNode}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onClose={closeChallenge}
           />
@@ -375,14 +414,24 @@ export function App() {
       <CreateSpaceModal
         isOpen={isCreateSpaceOpen}
         initialTopic={createSpaceInitialTopic}
+        initialFocusContext={createSpaceInitialFocus}
+        initialAudienceLevel={createSpaceInitialAudience}
+        defaultUpdateProfileAudience={createSpaceDefaultSyncProfile}
         defaultAudienceLevel={activeProfile.audienceLevel}
         activeProvider={activeProvider}
         activeProviderLabel={activeProviderMeta.label}
         activeModelId={activeModelId}
         hasActiveApiKey={hasActiveApiKey}
         isGenerating={isGeneratingCartridge}
-        onCreateSpace={({ topic, focusContext, audienceLevel, nodeCount, signal }) =>
-          createGeneratedCartridge({
+        onCreateSpace={async ({
+          topic,
+          focusContext,
+          audienceLevel,
+          alsoUpdateProfileAudience,
+          nodeCount,
+          signal,
+        }) => {
+          const created = await createGeneratedCartridge({
             topic,
             focusContext,
             audienceLevel,
@@ -391,8 +440,12 @@ export function App() {
             modelId: activeModelId,
             apiKey: getApiKey(activeProvider),
             signal,
-          })
-        }
+          });
+          if (alsoUpdateProfileAudience && audienceLevel !== activeProfile.audienceLevel) {
+            await updateActiveProfileAudienceLevel(audienceLevel);
+          }
+          return created;
+        }}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onClose={() => setIsCreateSpaceOpen(false)}
       />

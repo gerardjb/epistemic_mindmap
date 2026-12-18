@@ -59,6 +59,9 @@ const SIZE_OPTIONS: Array<{ preset: CartridgeSizePreset; label: string; hint: st
 export type CreateSpaceModalProps = {
   isOpen: boolean;
   initialTopic?: string;
+  initialFocusContext?: string;
+  initialAudienceLevel?: AudienceLevel;
+  defaultUpdateProfileAudience?: boolean;
   defaultAudienceLevel: AudienceLevel;
   activeProvider: ProviderId;
   activeProviderLabel: string;
@@ -69,6 +72,7 @@ export type CreateSpaceModalProps = {
     topic: string;
     focusContext?: string;
     audienceLevel: AudienceLevel;
+    alsoUpdateProfileAudience: boolean;
     nodeCount: number;
     signal: AbortSignal;
   }) => Promise<unknown>;
@@ -79,6 +83,9 @@ export type CreateSpaceModalProps = {
 export function CreateSpaceModal({
   isOpen,
   initialTopic = '',
+  initialFocusContext = '',
+  initialAudienceLevel,
+  defaultUpdateProfileAudience = false,
   defaultAudienceLevel,
   activeProvider,
   activeProviderLabel,
@@ -90,8 +97,13 @@ export function CreateSpaceModal({
   onClose,
 }: CreateSpaceModalProps) {
   const [topic, setTopic] = useState(initialTopic);
-  const [focusContext, setFocusContext] = useState('');
-  const [audienceLevel, setAudienceLevel] = useState<AudienceLevel>(defaultAudienceLevel);
+  const [focusContext, setFocusContext] = useState(initialFocusContext);
+  const [audienceLevel, setAudienceLevel] = useState<AudienceLevel>(
+    initialAudienceLevel ?? defaultAudienceLevel,
+  );
+  const [alsoUpdateProfileAudience, setAlsoUpdateProfileAudience] = useState<boolean>(
+    defaultUpdateProfileAudience,
+  );
   const [sizePreset, setSizePreset] = useState<CartridgeSizePreset>('standard');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [needsApiKey, setNeedsApiKey] = useState(false);
@@ -101,9 +113,13 @@ export function CreateSpaceModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    const resolvedAudience = initialAudienceLevel ?? defaultAudienceLevel;
     setTopic(initialTopic);
-    setFocusContext('');
-    setAudienceLevel(defaultAudienceLevel);
+    setFocusContext(initialFocusContext);
+    setAudienceLevel(resolvedAudience);
+    setAlsoUpdateProfileAudience(
+      defaultUpdateProfileAudience && resolvedAudience !== defaultAudienceLevel,
+    );
     setSizePreset('standard');
     setErrorMessage(null);
     setNeedsApiKey(false);
@@ -112,7 +128,14 @@ export function CreateSpaceModal({
       topicInputRef.current?.focus();
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [isOpen, initialTopic, defaultAudienceLevel]);
+  }, [
+    isOpen,
+    initialTopic,
+    initialFocusContext,
+    initialAudienceLevel,
+    defaultUpdateProfileAudience,
+    defaultAudienceLevel,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -156,6 +179,8 @@ export function CreateSpaceModal({
         topic: trimmedTopic,
         focusContext: focusContext.trim() || undefined,
         audienceLevel,
+        alsoUpdateProfileAudience:
+          alsoUpdateProfileAudience && audienceLevel !== defaultAudienceLevel,
         nodeCount,
         signal: controller.signal,
       });
@@ -360,6 +385,24 @@ export function CreateSpaceModal({
                 </option>
               ))}
             </select>
+            {audienceLevel !== defaultAudienceLevel && (
+              <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-950 dark:border-indigo-500/35 dark:bg-indigo-950/35 dark:text-indigo-200">
+                <input
+                  type="checkbox"
+                  disabled={isGenerating}
+                  checked={alsoUpdateProfileAudience}
+                  onChange={(event) => setAlsoUpdateProfileAudience(event.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 rounded border-indigo-400 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>
+                  Also switch active profile register to{' '}
+                  <strong>
+                    {AUDIENCE_OPTIONS.find((o) => o.value === audienceLevel)?.label ?? audienceLevel}
+                  </strong>{' '}
+                  so live tutors and primers speak at this level.
+                </span>
+              </label>
+            )}
           </div>
 
           {/* Naive Space Invariant Note */}

@@ -17,6 +17,7 @@ import {
   addBridgePathToGraph,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
+  addPrerequisiteChainToGraph,
   applyCartographerDiff,
   applyCartographerDiffToGraph,
   assessTopicFitInGraph,
@@ -737,5 +738,111 @@ describe('topology engine: cosine projection and mode routing', () => {
 
     // Missing topic embedding -> skip cleanly
     expect(assessTopicFitInGraph(embeddedGraph, undefined).evaluated).toBe(false);
+  });
+
+  it('wires prerequisite candidates into target and builds ordered inward staircases on 100% naive graphs', () => {
+    const naiveGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'naive_algebra',
+      title: 'Abstract Algebra',
+      description: '',
+      defaultAudienceLevel: 'adult_expert',
+      nodes: [
+        {
+          id: 'polynomial_rings',
+          label: 'Polynomial Rings & Primitives',
+          summary: 'Algebraic rings of polynomials and primitive elements.',
+          domain: 'Algebra',
+          status: 'UNVISITED',
+          proficiency: {
+            score: 0,
+            stabilityDays: 0,
+            lastReviewed: null,
+            evidenceCount: 0,
+            hasCausalExplanation: false,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [],
+    };
+
+    // Single prerequisite candidate via addCandidateNodesToGraph points candidate -> target
+    const singlePrereqGraph = addCandidateNodesToGraph(naiveGraph, 'polynomial_rings', [
+      {
+        id: 'modular_arithmetic',
+        label: 'Modular Arithmetic',
+        summary: 'Arithmetic over remainders modulo n.',
+        relationToTarget: 'prerequisite',
+        rationale: 'Underpins quotient rings and fields.',
+      },
+    ]);
+    expect(
+      singlePrereqGraph.edges.some(
+        (e) =>
+          e.source === 'modular_arithmetic' &&
+          e.target === 'polynomial_rings' &&
+          e.relation === 'prerequisite',
+      ),
+    ).toBe(true);
+
+    // Ordered inward prerequisite staircase on a 0%-visited graph: P1 -> P2 -> Target
+    const chainResult = addPrerequisiteChainToGraph(naiveGraph, 'polynomial_rings', [
+      {
+        id: 'poly_arithmetic',
+        label: 'Polynomial Arithmetic',
+        summary: 'Adding, multiplying, and dividing polynomials.',
+        relationToTarget: 'prerequisite',
+        rationale: 'Basic manipulation of polynomials.',
+      },
+      {
+        id: 'poly_factoring',
+        label: 'Polynomial Factoring & Irreducibility',
+        summary: 'Factoring polynomials into irreducible components.',
+        relationToTarget: 'prerequisite',
+        rationale: 'Immediate bridge to primitive polynomials.',
+      },
+    ]);
+
+    expect(chainResult.addedNodeIds).toEqual(['poly_arithmetic', 'poly_factoring']);
+    expect(chainResult.chainNodeIds).toEqual([
+      'poly_arithmetic',
+      'poly_factoring',
+      'polynomial_rings',
+    ]);
+    expect(
+      chainResult.graph.edges.some(
+        (e) =>
+          e.source === 'poly_arithmetic' &&
+          e.target === 'poly_factoring' &&
+          e.relation === 'prerequisite',
+      ),
+    ).toBe(true);
+    expect(
+      chainResult.graph.edges.some(
+        (e) =>
+          e.source === 'poly_factoring' &&
+          e.target === 'polynomial_rings' &&
+          e.relation === 'prerequisite',
+      ),
+    ).toBe(true);
+    for (const id of chainResult.addedNodeIds) {
+      const node = chainResult.graph.nodes.find((n) => n.id === id)!;
+      expect(node.status).toBe('UNVISITED');
+      expect(node.proficiency.score).toBe(0);
+    }
+
+    // Re-adding same chain deduplicates cleanly without creating duplicate nodes or edges
+    const repeatResult = addPrerequisiteChainToGraph(chainResult.graph, 'polynomial_rings', [
+      {
+        id: 'poly_arithmetic',
+        label: 'Polynomial Arithmetic',
+        summary: 'Adding, multiplying, and dividing polynomials.',
+        relationToTarget: 'prerequisite',
+        rationale: 'Basic manipulation of polynomials.',
+      },
+    ]);
+    expect(repeatResult.addedNodeIds).toEqual([]);
+    expect(repeatResult.graph.nodes.length).toBe(chainResult.graph.nodes.length);
   });
 });

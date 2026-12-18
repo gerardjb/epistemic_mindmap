@@ -1,6 +1,7 @@
 import type {
   AnchorNodeContext,
   BridgePathProposal,
+  CandidateNode,
   EdgeRelation,
   KnowledgeEdge,
   KnowledgeGraph,
@@ -603,6 +604,134 @@ export function addBridgePathToGraph(
     },
     addedNodeIds,
     chainNodeIds: [anchorNode.id, ...stepNodeIds, targetNode.id],
+  };
+}
+
+export type AddPrerequisiteChainResult = {
+  graph: KnowledgeGraph;
+  addedNodeIds: string[];
+  chainNodeIds: string[];
+};
+
+/**
+ * Pure deterministic helper that inserts an ordered staircase of inward prerequisite nodes
+ * leading INTO `targetNodeId` (`P1 -> P2 -> ... -> Pk -> targetNodeId`).
+ *
+ * Works even on 100% naive graphs with zero visited anchors:
+ * - Deduplicates against existing node IDs and labels.
+ * - Initializes all newly inserted nodes strictly as `UNVISITED` with 0 proficiency.
+ * - Wires directed `prerequisite` edges pointing forward from foundational -> target.
+ */
+export function addPrerequisiteChainToGraph(
+  graph: KnowledgeGraph,
+  targetNodeId: string,
+  prerequisites: readonly CandidateNode[],
+  embeddingsById?: Readonly<Record<string, number[]>>,
+): AddPrerequisiteChainResult {
+  const targetNode = graph.nodes.find((n) => n.id === targetNodeId);
+  if (!targetNode) {
+    throw new Error(`Target node "${targetNodeId}" not found in graph "${graph.id}".`);
+  }
+  if (prerequisites.length === 0) {
+    return {
+      graph,
+      addedNodeIds: [],
+      chainNodeIds: [targetNode.id],
+    };
+  }
+
+  const existingIds = new Set(graph.nodes.map((n) => n.id));
+  const nextNodes: KnowledgeNode[] = [...graph.nodes];
+  const nextEdges: KnowledgeEdge[] = [...graph.edges];
+  const addedNodeIds: string[] = [];
+  const resolvedPrereqIds: string[] = [];
+
+  const hasEdge = (a: string, b: string) =>
+    nextEdges.some(
+      (edge) =>
+        (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
+    );
+
+  for (const prereq of prerequisites) {
+    const cleanLabel = prereq.label.trim();
+    if (!cleanLabel) continue;
+
+    const existingByLabel = nextNodes.find(
+      (n) => n.label.trim().toLowerCase() === cleanLabel.toLowerCase(),
+    );
+
+    let prereqId: string;
+    if (existingByLabel) {
+      prereqId = existingByLabel.id;
+    } else {
+      const baseId = slugifyTopicId(prereq.id || cleanLabel);
+      prereqId = baseId;
+      let suffix = 2;
+      while (existingIds.has(prereqId)) {
+        prereqId = `${baseId}_${suffix}`;
+        suffix += 1;
+      }
+      existingIds.add(prereqId);
+
+      const providedVector = embeddingsById?.[prereq.id] ?? embeddingsById?.[prereqId];
+      const resolvedEmbedding =
+        providedVector && providedVector.length > 0 ? providedVector : undefined;
+
+      nextNodes.push({
+        id: prereqId,
+        label: cleanLabel,
+        summary: prereq.summary.trim(),
+        domain: prereq.domain?.trim() || targetNode.domain || 'Foundations',
+        ...(resolvedEmbedding ? { embedding: resolvedEmbedding } : {}),
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        misconceptions: [],
+      });
+      addedNodeIds.push(prereqId);
+    }
+
+    if (prereqId !== targetNode.id && !resolvedPrereqIds.includes(prereqId)) {
+      resolvedPrereqIds.push(prereqId);
+    }
+  }
+
+  if (resolvedPrereqIds.length === 0) {
+    return {
+      graph,
+      addedNodeIds: [],
+      chainNodeIds: [targetNode.id],
+    };
+  }
+
+  // Wire ordered staircase: P1 -> P2 -> ... -> Pk -> targetNode
+  const chainNodeIds = [...resolvedPrereqIds, targetNode.id];
+  for (let i = 0; i < chainNodeIds.length - 1; i += 1) {
+    const src = chainNodeIds[i]!;
+    const tgt = chainNodeIds[i + 1]!;
+    if (src !== tgt && !hasEdge(src, tgt)) {
+      nextEdges.push({
+        source: src,
+        target: tgt,
+        relation: 'prerequisite',
+        weight: 0.78,
+      });
+    }
+  }
+
+  return {
+    graph: {
+      ...graph,
+      nodes: nextNodes,
+      edges: nextEdges,
+    },
+    addedNodeIds,
+    chainNodeIds,
   };
 }
 

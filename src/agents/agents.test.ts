@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CartographerDiffSchema,
   GraphSchema,
+  RemediationPlanSchema,
   SessionContextSchema,
   type AudienceLevel,
   type ChatMessage,
@@ -26,11 +27,14 @@ import {
   extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
   extractAndParseCartridgeDraft,
+  extractAndParseRemediationPlan,
   fetchAvailableModels,
   generateBridgeNodes,
   generateKnowledgeCartridge,
+  generateRemediationPlan,
   materializeNaiveKnowledgeGraph,
   resolveOpenRouterReferer,
+  stepDownAudienceLevel,
   StreamTimeoutError,
   streamNodePrimer,
   streamPrimerFollowUp,
@@ -699,5 +703,86 @@ Here is your cartridge:
       expect(node.status).toBe('UNVISITED');
       expect(node.proficiency.score).toBe(0);
     }
+  });
+});
+
+describe('Inward Remediation Agent (Prerequisites & Foundations Space)', () => {
+  it('steps down audience levels cleanly toward gentler registers', () => {
+    expect(stepDownAudienceLevel('adult_expert')).toBe('adult_general');
+    expect(stepDownAudienceLevel('adult_general')).toBe('youth_middle_high');
+    expect(stepDownAudienceLevel('youth_middle_high')).toBe('child_elementary');
+    expect(stepDownAudienceLevel('child_elementary')).toBe('child_elementary');
+  });
+
+  it('generates valid Mock remediation plans for both primer and challenge origins with misconceptions', async () => {
+    const primerPlan = await generateRemediationPlan({
+      context: makeContext({ sessionMode: 'FRONTIER' }),
+      origin: 'primer',
+      existingNodeIds: ['self_attention_transformers'],
+      learnerQuestions: ['What even is a dot product?'],
+      providerId: 'mock',
+    });
+
+    expect(() => RemediationPlanSchema.parse(primerPlan)).not.toThrow();
+    expect(primerPlan.origin).toBe('primer');
+    expect(primerPlan.prerequisiteNodes.length).toBeGreaterThanOrEqual(2);
+    expect(
+      primerPlan.prerequisiteNodes.every((n) => n.relationToTarget === 'prerequisite'),
+    ).toBe(true);
+    expect(primerPlan.recommendedSpace.suggestedAudienceLevel).toBe('adult_general');
+
+    const challengePlan = await generateRemediationPlan({
+      context: makeContext({ sessionMode: 'FRONTIER' }),
+      origin: 'challenge',
+      existingNodeIds: ['self_attention_transformers'],
+      misconceptions: ['Confuses primitive polynomials with irreducible polynomials'],
+      evidenceSummary: 'Struggled with polynomial ring primitives.',
+      reasoningQuality: 1,
+      providerId: 'mock',
+    });
+
+    expect(() => RemediationPlanSchema.parse(challengePlan)).not.toThrow();
+    expect(challengePlan.origin).toBe('challenge');
+    expect(challengePlan.recommendedSpace.focusContext).toContain(
+      'Confuses primitive polynomials with irreducible polynomials',
+    );
+  });
+
+  it('extracts messy fenced/thinking remediation JSON, forces prerequisite relation, and strips self-target', () => {
+    const raw = `<think>Stepping down...</think>
+\`\`\`json
+{
+  "diagnosisSummary": "Needs polynomial factoring and modular arithmetic first.",
+  "prerequisites": [
+    { "id": "self_attention_transformers", "label": "Self Target Duplicate", "summary": "Should get renamed or excluded." },
+    { "id": "poly_div", "label": "Polynomial Long Division", "summary": "Dividing polynomials with remainders.", "relationToTarget": "extends", "why": "Core mechanic for irreducibility." },
+    { "id": "mod_arith", "label": "Modular Arithmetic", "summary": "Arithmetic modulo prime p.", "why": "Foundation for finite fields." },
+  ],
+  "newSpace": {
+    "topic": "Polynomial Algebra Foundations",
+    "focus": "Polynomial arithmetic, factoring, and modular arithmetic.",
+    "audienceLevel": "youth_middle_high",
+    "rationale": "Builds concrete intuition before abstract rings.",
+  }
+}
+\`\`\``;
+
+    const plan = extractAndParseRemediationPlan(
+      raw,
+      'self_attention_transformers',
+      'challenge',
+      'Polynomial Rings',
+      'adult_expert',
+    );
+
+    expect(plan.targetNodeId).toBe('self_attention_transformers');
+    expect(plan.prerequisiteNodes.every((n) => n.id !== 'self_attention_transformers')).toBe(true);
+    expect(plan.prerequisiteNodes.every((n) => n.relationToTarget === 'prerequisite')).toBe(true);
+    expect(plan.recommendedSpace.topic).toBe('Polynomial Algebra Foundations');
+    expect(plan.recommendedSpace.suggestedAudienceLevel).toBe('youth_middle_high');
+
+    // Cartographer prompt also steers struggling sessions toward prerequisite suggestions
+    const cartoPrompt = buildCartographerSystemPrompt(makeContext(), ['self_attention_transformers']);
+    expect(cartoPrompt).toContain('relationToTarget: "prerequisite"');
   });
 });
