@@ -91,6 +91,7 @@ export function App() {
     loadStarterCartridgeIntoProfile,
     resetActiveGraphToStarter,
     selectCartridge,
+    deleteCartridge,
     linkSpaces,
     unlinkSpaces,
     selectNode,
@@ -268,6 +269,7 @@ export function App() {
                   await selectCartridge(graphId, opts);
                   setViewMode('space');
                 }}
+                onDeleteGraph={deleteCartridge}
                 onLinkSpaces={linkSpaces}
                 onUnlinkSpaces={unlinkSpaces}
                 onOpenNewSpace={() => openCreateSpaceModal()}
@@ -459,6 +461,7 @@ export function App() {
                 void selectCartridge(graphId, opts);
                 setViewMode('space');
               }}
+              onDeleteSpace={deleteCartridge}
               onOpenNewSpace={() => openCreateSpaceModal()}
             />
           </div>
@@ -662,6 +665,7 @@ export function App() {
         onDeleteProfile={deleteProfile}
         onUpdateAudienceLevel={updateActiveProfileAudienceLevel}
         onSelectGraph={selectCartridge}
+        onDeleteGraph={deleteCartridge}
         onLoadStarterCartridge={loadStarterCartridgeIntoProfile}
         onResetActiveGraph={resetActiveGraphToStarter}
         onClose={() => setIsProfileModalOpen(false)}

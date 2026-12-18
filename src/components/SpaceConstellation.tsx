@@ -12,6 +12,7 @@ import {
   Maximize2,
   Orbit,
   Sparkles,
+  Trash2,
   X,
   ZoomIn,
   ZoomOut,
@@ -128,6 +129,7 @@ export type SpaceConstellationProps = {
   activeGraphId: string;
   theme: Theme;
   onEnterSpace: (graphId: string, options?: { selectNodeId?: string | null }) => void;
+  onDeleteSpace?: (graphId: string) => Promise<unknown>;
   onOpenNewSpace: () => void;
 };
 
@@ -140,12 +142,14 @@ export function SpaceConstellation({
   activeGraphId,
   theme,
   onEnterSpace,
+  onDeleteSpace,
   onOpenNewSpace,
 }: SpaceConstellationProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<ForceGraphMethods<ForceSpaceNode, ForceSpaceLink> | undefined>(undefined);
   const [dimensions, setDimensions] = useState({ width: 900, height: 600 });
   const [focusedSpaceId, setFocusedSpaceId] = useState<string | null>(activeGraphId);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const hoveredIdRef = useRef<string | null>(null);
   const lastClickRef = useRef<{ id: string; time: number } | null>(null);
 
@@ -173,6 +177,7 @@ export function SpaceConstellation({
 
   // Ensure focusedSpaceId always points to a valid space if spaces change
   useEffect(() => {
+    setConfirmingDelete(false);
     if (focusedSpaceId && !constellation.nodes.some((n) => n.id === focusedSpaceId)) {
       setFocusedSpaceId(activeGraphId);
     }
@@ -554,14 +559,54 @@ export function SpaceConstellation({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => onEnterSpace(focusedSpace.id)}
-            className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-          >
-            <span>Enter Space</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          <div className="mt-3.5 space-y-2">
+            <button
+              type="button"
+              onClick={() => onEnterSpace(focusedSpace.id)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+            >
+              <span>Enter Space</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+
+            {onDeleteSpace && constellation.nodes.length > 1 && (
+              confirmingDelete ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] dark:border-rose-500/35 dark:bg-rose-950/40">
+                  <span className="font-medium text-rose-800 dark:text-rose-200">
+                    Remove this space?
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingDelete(false);
+                        void onDeleteSpace(focusedSpace.id);
+                      }}
+                      className="rounded-md bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-700"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDelete(false)}
+                      className="rounded-md border border-slate-300 bg-white px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 dark:hover:border-rose-500/40 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Remove Space</span>
+                </button>
+              )
+            )}
+          </div>
         </aside>
       )}
 

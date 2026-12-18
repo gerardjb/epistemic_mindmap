@@ -7,6 +7,7 @@ import {
   Layers,
   Link2,
   Plus,
+  Trash2,
   Unlink,
 } from 'lucide-react';
 import type { KnowledgeGraph, SpaceLink, SpaceLinkRelation } from '../schema';
@@ -24,6 +25,7 @@ export type SpaceSwitcherProps = {
   graphSummaries: Map<string, GraphSpaceSummary>;
   spaceLinks: SpaceLink[];
   onSelectGraph: (graphId: string, options?: { selectNodeId?: string | null }) => Promise<void>;
+  onDeleteGraph?: (graphId: string) => Promise<unknown>;
   onLinkSpaces: (input: {
     sourceGraphId: string;
     targetGraphId: string;
@@ -39,12 +41,14 @@ export function SpaceSwitcher({
   graphSummaries,
   spaceLinks,
   onSelectGraph,
+  onDeleteGraph,
   onLinkSpaces,
   onUnlinkSpaces,
   onOpenNewSpace,
 }: SpaceSwitcherProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isAddingLink, setIsAddingLink] = useState(false);
+  const [confirmDeleteGraphId, setConfirmDeleteGraphId] = useState<string | null>(null);
   const [targetLinkGraphId, setTargetLinkGraphId] = useState('');
   const [linkRelation, setLinkRelation] = useState<SpaceLinkRelation>('prerequisite');
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -57,12 +61,14 @@ export function SpaceSwitcher({
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
         setIsAddingLink(false);
+        setConfirmDeleteGraphId(null);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setIsOpen(false);
         setIsAddingLink(false);
+        setConfirmDeleteGraphId(null);
       }
     };
     window.addEventListener('mousedown', handleClickOutside);
@@ -163,64 +169,107 @@ export function SpaceSwitcher({
               const summary = graphSummaries.get(graph.id);
               const isActive = graph.id === activeGraph.id;
               const linkCaption = describeLinkForGraph(graph.id);
+              const isConfirmingDelete = confirmDeleteGraphId === graph.id;
+              const canDelete = Boolean(onDeleteGraph && graphs.length > 1);
               return (
-                <button
+                <div
                   key={graph.id}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setIsOpen(false);
-                    setIsAddingLink(false);
-                    void onSelectGraph(graph.id);
-                  }}
-                  className={`flex w-full items-start justify-between gap-2 px-3.5 py-2.5 text-left transition ${
+                  className={`flex items-start justify-between gap-1.5 px-3.5 py-2.5 transition ${
                     isActive
                       ? 'bg-indigo-50/80 dark:bg-indigo-950/40'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                   }`}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`truncate text-xs font-semibold ${
-                          isActive
-                            ? 'text-indigo-700 dark:text-indigo-300'
-                            : 'text-slate-800 dark:text-slate-100'
-                        }`}
-                      >
-                        {graph.title}
-                      </span>
-                      {isActive && (
-                        <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-700 uppercase dark:bg-indigo-500/20 dark:text-indigo-200">
-                          Active
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsOpen(false);
+                      setIsAddingLink(false);
+                      setConfirmDeleteGraphId(null);
+                      void onSelectGraph(graph.id);
+                    }}
+                    className="flex min-w-0 flex-1 items-start justify-between gap-2 text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`truncate text-xs font-semibold ${
+                            isActive
+                              ? 'text-indigo-700 dark:text-indigo-300'
+                              : 'text-slate-800 dark:text-slate-100'
+                          }`}
+                        >
+                          {graph.title}
                         </span>
+                        {isActive && (
+                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-700 uppercase dark:bg-indigo-500/20 dark:text-indigo-200">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      {linkCaption && (
+                        <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-slate-500 dark:text-slate-400">
+                          <Link2 className="h-2.5 w-2.5 shrink-0 text-indigo-500" />
+                          <span className="truncate">{linkCaption}</span>
+                        </div>
                       )}
                     </div>
-                    {linkCaption && (
-                      <div className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-slate-500 dark:text-slate-400">
-                        <Link2 className="h-2.5 w-2.5 shrink-0 text-indigo-500" />
-                        <span className="truncate">{linkCaption}</span>
+
+                    {summary && !isConfirmingDelete && (
+                      <div className="flex shrink-0 items-center gap-1.5 pt-0.5 font-mono text-[10px]">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {summary.masteredCount}/{summary.totalNodes}
+                        </span>
+                        {summary.reviewDueCount > 0 && (
+                          <span
+                            className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                            title={`${summary.reviewDueCount} due for review`}
+                          >
+                            <AlertTriangle className="h-2.5 w-2.5" />
+                            {summary.reviewDueCount}
+                          </span>
+                        )}
                       </div>
                     )}
-                  </div>
+                  </button>
 
-                  {summary && (
-                    <div className="flex shrink-0 items-center gap-1.5 pt-0.5 font-mono text-[10px]">
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        {summary.masteredCount}/{summary.totalNodes}
-                      </span>
-                      {summary.reviewDueCount > 0 && (
-                        <span
-                          className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-                          title={`${summary.reviewDueCount} due for review`}
+                  {canDelete && (
+                    <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                      {isConfirmingDelete ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteGraphId(null);
+                              void onDeleteGraph!(graph.id);
+                            }}
+                            className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
+                          >
+                            Remove
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteGraphId(null)}
+                            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteGraphId(graph.id)}
+                          aria-label={`Remove knowledge space ${graph.title}`}
+                          title={`Remove "${graph.title}"`}
+                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                         >
-                          <AlertTriangle className="h-2.5 w-2.5" />
-                          {summary.reviewDueCount}
-                        </span>
+                          <Trash2 className="h-3 w-3" />
+                        </button>
                       )}
                     </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>

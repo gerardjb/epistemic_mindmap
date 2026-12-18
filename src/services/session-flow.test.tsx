@@ -1049,5 +1049,27 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
       await latestAtlas.unlinkSpaces(manualLink!.id);
     });
     expect(latestAtlas.spaceLinks).toHaveLength(1);
+
+    // Deleting the linked foundations space removes it, cascades SpaceLink cleanup, and switches back cleanly
+    let removedActive!: boolean;
+    await act(async () => {
+      await latestAtlas.selectCartridge(foundationsGraph.id);
+    });
+    await act(async () => {
+      removedActive = await latestAtlas.deleteCartridge(foundationsGraph.id);
+    });
+    await flushPromises(3);
+    expect(removedActive).toBe(true);
+    expect(latestAtlas.activeGraph.id).toBe(parentGraphId);
+    expect(latestAtlas.graphs).toHaveLength(1);
+    expect(latestAtlas.spaceLinks).toHaveLength(0);
+
+    // Guard: cannot delete the last remaining Knowledge Space in the profile
+    let removedLast!: boolean;
+    await act(async () => {
+      removedLast = await latestAtlas.deleteCartridge(parentGraphId);
+    });
+    expect(removedLast).toBe(false);
+    expect(latestAtlas.graphs).toHaveLength(1);
   });
 });

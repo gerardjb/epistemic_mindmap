@@ -719,6 +719,61 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     [store],
   );
 
+  const deleteCartridge = useCallback(
+    async (graphId: string): Promise<boolean> => {
+      if (graphs.length <= 1) {
+        setStatusNotice({
+          type: 'error',
+          message: 'Cannot remove the only remaining Knowledge Space in this profile.',
+        });
+        return false;
+      }
+
+      const target = graphs.find((g) => g.id === graphId);
+      if (!target) return false;
+
+      const targetProfile = activeProfileRef.current;
+      await store.deleteGraphForProfile(targetProfile.profileId, graphId);
+
+      if (activeProfileIdRef.current !== targetProfile.profileId) {
+        return true;
+      }
+
+      const remaining = graphs.filter((g) => g.id !== graphId);
+      setGraphs(remaining);
+      setSpaceLinks((prev) =>
+        prev.filter((link) => link.sourceGraphId !== graphId && link.targetGraphId !== graphId),
+      );
+
+      if (activeGraphRef.current.id === graphId) {
+        const nextActive = remaining[0]!;
+        activeGraphRef.current = nextActive;
+        setActiveGraphId(nextActive.id);
+        setSelectedNodeId(null);
+        setIsChallengeOpen(false);
+        setIsPrimerOpen(false);
+
+        const updatedProfile = ProfileMetadataSchema.parse({
+          ...activeProfileRef.current,
+          activeGraphId: nextActive.id,
+          updatedAt: new Date().toISOString(),
+        });
+        activeProfileRef.current = updatedProfile;
+        setProfiles((prev) =>
+          prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+        );
+        await store.saveProfile(updatedProfile);
+      }
+
+      setStatusNotice({
+        type: 'success',
+        message: `Removed Knowledge Space "${target.title}" and its local session history.`,
+      });
+      return true;
+    },
+    [graphs, store],
+  );
+
   const setSocraticStrict = useCallback(
     async (strict: boolean) => {
       const updatedProfile = ProfileMetadataSchema.parse({
@@ -1508,6 +1563,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     loadStarterCartridgeIntoProfile,
     resetActiveGraphToStarter,
     selectCartridge,
+    deleteCartridge,
     linkSpaces,
     unlinkSpaces,
     selectNode: (id: string | null) => {
