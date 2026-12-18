@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { generateBridgeNodes } from '../agents';
+import { generateBridgeNodes, generateKnowledgeCartridge } from '../agents';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
   RADIAL_FRONTIER_OUTER_PX,
@@ -7,24 +7,35 @@ import {
   addBridgePathToGraph,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
+  addPrerequisiteChainToGraph,
   applyCartographerDiffToGraph,
+  assessTopicFitInGraph,
   buildNodeEmbeddingText,
+  buildSpaceConstellation,
   computeEffectiveLinkDistancePx,
   computeGraphMetrics,
   computeLinkDistancePx,
   computeRadialTargetRadiusPx,
   enforceTranscriptMasteryFloor,
+  isMastered,
   mergeNodeEmbeddingsIntoGraph,
+  needsReview,
   removeNodeFromGraph,
   type AddBridgePathResult,
   type AddFreeformTopicResult,
+  type AddPrerequisiteChainResult,
   type ComputedNodeMetrics,
+  type ConstellationSpaceEdge,
+  type ConstellationSpaceNode,
   type NodeVisualCategory,
+  type SpaceConstellationData,
+  type TopicGraphFitAssessment,
 } from '../engine';
 import {
   ProfileMetadataSchema,
   SessionContextSchema,
   SessionRecordSchema,
+  SpaceLinkSchema,
   StarterCatalogSchema,
   type AudienceLevel,
   type CandidateNode,
@@ -37,6 +48,8 @@ import {
   type SessionContext,
   type SessionMode,
   type SessionRecord,
+  type SpaceLink,
+  type SpaceLinkRelation,
 } from '../schema';
 import {
   downloadCartridgeFile,
@@ -53,7 +66,15 @@ import {
   type EmbedderStatus,
 } from './embedderClient';
 
-export type { ComputedNodeMetrics, EmbedderStatus, NodeVisualCategory };
+export type {
+  ComputedNodeMetrics,
+  ConstellationSpaceEdge,
+  ConstellationSpaceNode,
+  EmbedderStatus,
+  NodeVisualCategory,
+  SpaceConstellationData,
+  TopicGraphFitAssessment,
+};
 export {
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
@@ -62,12 +83,37 @@ export {
   computeRadialTargetRadiusPx,
 };
 
+export type ExploreFreeformTopicResult =
+  | (AddFreeformTopicResult & { needsSpaceDecision?: false })
+  | {
+      needsSpaceDecision: true;
+      topic: string;
+      activeGraphId: string;
+      activeGraphTitle: string;
+      embedding?: number[];
+      fit: TopicGraphFitAssessment;
+      graph: KnowledgeGraph;
+      nodeId: '';
+      created: false;
+      semanticDistance: number;
+      recommendedMode: 'FRONTIER';
+    };
+
 export type AtlasSummaryStats = {
   totalNodes: number;
   masteredCount: number;
   reviewDueCount: number;
   scaffoldCount: number;
   frontierCount: number;
+};
+
+export type GraphSpaceSummary = {
+  graphId: string;
+  title: string;
+  totalNodes: number;
+  visitedCount: number;
+  masteredCount: number;
+  reviewDueCount: number;
 };
 
 export type AtlasStatusNotice = {
@@ -155,6 +201,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     () => initialDefaultProfile.profileId,
   );
   const [graphs, setGraphs] = useState<KnowledgeGraph[]>(() => [initialDefaultCartridge]);
+  const [spaceLinks, setSpaceLinks] = useState<SpaceLink[]>([]);
   const [activeGraphId, setActiveGraphId] = useState<string>(initialDefaultCartridge.id);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [isChallengeOpen, setIsChallengeOpen] = useState<boolean>(false);
@@ -162,6 +209,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [isExploringTopic, setIsExploringTopic] = useState<boolean>(false);
   const [isSpawningBridge, setIsSpawningBridge] = useState<boolean>(false);
+  const [isGeneratingCartridge, setIsGeneratingCartridge] = useState<boolean>(false);
   const [selectedNodeSessions, setSelectedNodeSessions] = useState<SessionRecord[]>([]);
   const [statusNotice, setStatusNotice] = useState<AtlasStatusNotice | null>(null);
   const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus>(() => ({
@@ -197,6 +245,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         setActiveProfileId(seeded.activeProfile.profileId);
         activeProfileIdRef.current = seeded.activeProfile.profileId;
         setGraphs(seeded.graphs);
+        const loadedLinks = await store.listSpaceLinksForProfile(seeded.activeProfile.profileId);
+        if (cancelled) return;
+        setSpaceLinks(loadedLinks);
         const targetGraph =
           seeded.graphs.find((g) => g.id === seeded.activeProfile.activeGraphId) ??
           seeded.graphs[0]!;
@@ -436,6 +487,46 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     };
   }, [activeGraph.nodes.length, nodeMetrics]);
 
+  const graphSummaries = useMemo<Map<string, GraphSpaceSummary>>(() => {
+    const now = new Date();
+    const map = new Map<string, GraphSpaceSummary>();
+    for (const graph of graphs) {
+      let visitedCount = 0;
+      let masteredCount = 0;
+      let reviewDueCount = 0;
+      for (const node of graph.nodes) {
+        if (node.status === 'VISITED') {
+          visitedCount += 1;
+          if (needsReview(node, now)) {
+            reviewDueCount += 1;
+          } else if (isMastered(node)) {
+            masteredCount += 1;
+          }
+        }
+      }
+      map.set(graph.id, {
+        graphId: graph.id,
+        title: graph.title,
+        totalNodes: graph.nodes.length,
+        visitedCount,
+        masteredCount,
+        reviewDueCount,
+      });
+    }
+    return map;
+  }, [graphs]);
+
+  const activeSpaceLinks = useMemo<SpaceLink[]>(() => {
+    const graphIdSet = new Set(graphs.map((g) => g.id));
+    return spaceLinks.filter(
+      (link) => graphIdSet.has(link.sourceGraphId) && graphIdSet.has(link.targetGraphId),
+    );
+  }, [graphs, spaceLinks]);
+
+  const constellation = useMemo<SpaceConstellationData>(() => {
+    return buildSpaceConstellation(graphs, activeSpaceLinks);
+  }, [activeSpaceLinks, graphs]);
+
   const selectedNode = useMemo<KnowledgeNode | null>(() => {
     if (!selectedNodeId) return null;
     return activeGraph.nodes.find((n) => n.id === selectedNodeId) ?? null;
@@ -529,6 +620,11 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       }
 
       setGraphs(profileGraphs);
+      const profileLinks = await store.listSpaceLinksForProfile(profileId);
+      if (activeProfileIdRef.current !== profileId) {
+        return;
+      }
+      setSpaceLinks(profileLinks);
       const nextActiveGraph =
         profileGraphs.find((g) => g.id === targetProfile.activeGraphId) ?? profileGraphs[0]!;
       activeGraphRef.current = nextActiveGraph;
@@ -538,17 +634,25 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   );
 
   const selectCartridge = useCallback(
-    async (graphId: string) => {
+    async (graphId: string, options?: { selectNodeId?: string | null }) => {
       const existingInProfile = graphs.find((g) => g.id === graphId);
       if (existingInProfile) {
+        activeGraphRef.current = existingInProfile;
         setActiveGraphId(existingInProfile.id);
-        setSelectedNodeId(null);
+        const requestedNodeId = options?.selectNodeId ?? null;
+        const resolvedNodeId =
+          requestedNodeId && existingInProfile.nodes.some((n) => n.id === requestedNodeId)
+            ? requestedNodeId
+            : null;
+        setSelectedNodeId(resolvedNodeId);
         setIsChallengeOpen(false);
+        setIsPrimerOpen(false);
         const updatedProfile = ProfileMetadataSchema.parse({
           ...activeProfile,
           activeGraphId: existingInProfile.id,
           updatedAt: new Date().toISOString(),
         });
+        activeProfileRef.current = updatedProfile;
         setProfiles((prev) =>
           prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
         );
@@ -562,6 +666,118 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       }
     },
     [activeProfile, graphs, profiles, selectProfile, store],
+  );
+
+  const linkSpaces = useCallback(
+    async (input: {
+      sourceGraphId: string;
+      targetGraphId: string;
+      relation?: SpaceLinkRelation;
+      targetNodeId?: string;
+      targetNodeLabel?: string;
+      note?: string;
+    }): Promise<SpaceLink | null> => {
+      if (!input.sourceGraphId || !input.targetGraphId || input.sourceGraphId === input.targetGraphId) {
+        return null;
+      }
+      const targetProfileId = activeProfileRef.current.profileId;
+      const existingLinks = await store.listSpaceLinksForProfile(targetProfileId);
+      const duplicate = existingLinks.find(
+        (link) =>
+          link.sourceGraphId === input.sourceGraphId &&
+          link.targetGraphId === input.targetGraphId &&
+          (link.targetNodeId ?? '') === (input.targetNodeId ?? ''),
+      );
+      if (duplicate) {
+        if (activeProfileIdRef.current === targetProfileId) {
+          setSpaceLinks(existingLinks);
+        }
+        return duplicate;
+      }
+
+      const now = new Date();
+      const created = SpaceLinkSchema.parse({
+        id: `slink_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        profileId: targetProfileId,
+        sourceGraphId: input.sourceGraphId,
+        targetGraphId: input.targetGraphId,
+        ...(input.targetNodeId ? { targetNodeId: input.targetNodeId } : {}),
+        ...(input.targetNodeLabel ? { targetNodeLabel: input.targetNodeLabel } : {}),
+        relation: input.relation ?? 'related',
+        ...(input.note?.trim() ? { note: input.note.trim().slice(0, 280) } : {}),
+        createdAt: now.toISOString(),
+      });
+
+      await store.saveSpaceLink(created);
+      if (activeProfileIdRef.current === targetProfileId) {
+        setSpaceLinks((prev) => [...prev, created]);
+      }
+      return created;
+    },
+    [store],
+  );
+
+  const unlinkSpaces = useCallback(
+    async (linkId: string): Promise<void> => {
+      await store.deleteSpaceLink(linkId);
+      setSpaceLinks((prev) => prev.filter((link) => link.id !== linkId));
+    },
+    [store],
+  );
+
+  const deleteCartridge = useCallback(
+    async (graphId: string): Promise<boolean> => {
+      if (graphs.length <= 1) {
+        setStatusNotice({
+          type: 'error',
+          message: 'Cannot remove the only remaining Knowledge Space in this profile.',
+        });
+        return false;
+      }
+
+      const target = graphs.find((g) => g.id === graphId);
+      if (!target) return false;
+
+      const targetProfile = activeProfileRef.current;
+      await store.deleteGraphForProfile(targetProfile.profileId, graphId);
+
+      if (activeProfileIdRef.current !== targetProfile.profileId) {
+        return true;
+      }
+
+      const remaining = graphs.filter((g) => g.id !== graphId);
+      setGraphs(remaining);
+      setSpaceLinks((prev) =>
+        prev.filter((link) => link.sourceGraphId !== graphId && link.targetGraphId !== graphId),
+      );
+
+      if (activeGraphRef.current.id === graphId) {
+        const nextActive = remaining[0]!;
+        activeGraphRef.current = nextActive;
+        setActiveGraphId(nextActive.id);
+        setSelectedNodeId(null);
+        setIsChallengeOpen(false);
+        setIsPrimerOpen(false);
+
+        const updatedProfile = ProfileMetadataSchema.parse({
+          ...activeProfileRef.current,
+          activeGraphId: nextActive.id,
+          updatedAt: new Date().toISOString(),
+        });
+        activeProfileRef.current = updatedProfile;
+        setProfiles((prev) =>
+          prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+        );
+        await store.saveProfile(updatedProfile);
+      }
+
+      setStatusNotice({
+        type: 'success',
+        message: `Removed Knowledge Space "${target.title}" and its local session history.`,
+      });
+      return true;
+    },
+    [graphs, store],
   );
 
   const setSocraticStrict = useCallback(
@@ -613,6 +829,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       activeProfileIdRef.current = profileId;
       setStoredActiveProfileId(profileId);
       setGraphs([clonedStarter]);
+      setSpaceLinks([]);
       setActiveGraphId(clonedStarter.id);
       setSelectedNodeId(null);
       setIsChallengeOpen(false);
@@ -667,7 +884,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         setSelectedNodeId(null);
         setIsChallengeOpen(false);
         const nextGraphs = await store.listGraphsForProfile(nextProfile.profileId);
+        const nextLinks = await store.listSpaceLinksForProfile(nextProfile.profileId);
         setGraphs(nextGraphs);
+        setSpaceLinks(nextLinks);
         const nextActive =
           nextGraphs.find((g) => g.id === nextProfile.activeGraphId) ?? nextGraphs[0]!;
         setActiveGraphId(nextActive.id);
@@ -799,6 +1018,39 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
       await store.saveGraphForProfile(activeProfileRef.current.profileId, updatedGraph);
       return updatedGraph;
+    },
+    [store],
+  );
+
+  /**
+   * Deterministically inserts an ordered staircase of inward prerequisite nodes
+   * (`P1 -> P2 -> ... -> Pk -> targetNodeId`) onto the active graph, even on a 100% naive map
+   * with zero visited anchors, and persists to IndexedDB.
+   */
+  const addPrerequisiteChainToActiveGraph = useCallback(
+    async (
+      targetNodeId: string,
+      prerequisites: readonly CandidateNode[],
+    ): Promise<AddPrerequisiteChainResult> => {
+      const targetProfileId = activeProfileRef.current.profileId;
+      const currentGraph = activeGraphRef.current;
+      const targetNode = currentGraph.nodes.find((n) => n.id === targetNodeId);
+
+      const result = addPrerequisiteChainToGraph(currentGraph, targetNodeId, prerequisites);
+      activeGraphRef.current = result.graph;
+      setGraphs((prev) => prev.map((g) => (g.id === result.graph.id ? result.graph : g)));
+      await store.saveGraphForProfile(targetProfileId, result.graph);
+
+      if (result.addedNodeIds.length > 0 && targetNode) {
+        setStatusNotice({
+          type: 'success',
+          message: `Added ${result.addedNodeIds.length} prerequisite foundation node${
+            result.addedNodeIds.length === 1 ? '' : 's'
+          } leading into "${targetNode.label}".`,
+        });
+      }
+
+      return result;
     },
     [store],
   );
@@ -951,16 +1203,22 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   );
 
   /**
-   * Free-Form "Explore Topic" pathway:
-   * Embeds the arbitrary topic locally via the Web Worker (falling back cleanly if offline),
-   * computes its semantic distance from the visited center of mass via `topology.ts`,
-   * places it on the map, persists it, and routes it automatically to SCAFFOLD or FRONTIER.
+   * Free-Form "Explore related topic" pathway:
+   * Embeds the topic locally via the Web Worker (reusing a precomputed embedding if provided,
+   * or falling back cleanly if offline). When embeddings are ready and `forcePlace` is not set,
+   * checks semantic fit against every embedded node in the active graph: if even the single
+   * closest node is below the domain-fit threshold, returns a non-mutating nudge decision so
+   * the learner can spin up a dedicated Knowledge Space or force placement here anyway.
    */
   const exploreFreeformTopic = useCallback(
     async (
       rawTopic: string,
-      options?: { openChallenge?: boolean },
-    ): Promise<AddFreeformTopicResult | null> => {
+      options?: {
+        openChallenge?: boolean;
+        forcePlace?: boolean;
+        precomputedEmbedding?: number[];
+      },
+    ): Promise<ExploreFreeformTopicResult | null> => {
       const cleanLabel = rawTopic.trim();
       if (!cleanLabel) return null;
 
@@ -969,8 +1227,12 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
       setIsExploringTopic(true);
       try {
-        let embedding: number[] | undefined;
-        if (embedder.isSupported) {
+        let embedding: number[] | undefined =
+          options?.precomputedEmbedding && options.precomputedEmbedding.length > 0
+            ? options.precomputedEmbedding
+            : undefined;
+
+        if (!embedding && embedder.isSupported) {
           try {
             const textToEmbed = buildNodeEmbeddingText({
               label: cleanLabel,
@@ -991,6 +1253,37 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           ? activeGraphRef.current
           : await store.getGraphForProfile(targetProfileId, targetGraphId);
         if (!baseGraph) return null;
+
+        const normalizedLabel = cleanLabel.toLowerCase();
+        const slugCandidate = normalizedLabel
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 48);
+        const alreadyExists = baseGraph.nodes.some(
+          (node) =>
+            node.label.trim().toLowerCase() === normalizedLabel ||
+            (slugCandidate.length > 0 && node.id === slugCandidate),
+        );
+
+        if (!alreadyExists && !options?.forcePlace && embedding && embedding.length > 0) {
+          const fit = assessTopicFitInGraph(baseGraph, embedding);
+          if (fit.isDistal) {
+            return {
+              needsSpaceDecision: true,
+              topic: cleanLabel,
+              activeGraphId: baseGraph.id,
+              activeGraphTitle: baseGraph.title,
+              embedding,
+              fit,
+              graph: baseGraph,
+              nodeId: '',
+              created: false,
+              semanticDistance:
+                fit.maxSimilarity !== null ? Number((1 - fit.maxSimilarity).toFixed(4)) : 1,
+              recommendedMode: 'FRONTIER',
+            };
+          }
+        }
 
         const result = addFreeformTopicToGraph(baseGraph, {
           label: cleanLabel,
@@ -1017,12 +1310,135 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           });
         }
 
-        return result;
+        return {
+          ...result,
+          needsSpaceDecision: false,
+        };
       } finally {
         setIsExploringTopic(false);
       }
     },
     [embedder, store],
+  );
+
+  /**
+   * Generates a brand-new 100% naive Knowledge Space cartridge via the Cartridge Curator
+   * (works in offline Mock mode and across all BYOK providers), saves it into the active
+   * profile's IndexedDB namespace with collision-safe IDs, and activates it on the canvas.
+   */
+  const createGeneratedCartridge = useCallback(
+    async (params: {
+      topic: string;
+      focusContext?: string;
+      audienceLevel: AudienceLevel;
+      nodeCount?: number;
+      providerId: ProviderId;
+      modelId?: string;
+      apiKey?: string | null;
+      signal?: AbortSignal;
+      linkToParent?: {
+        targetGraphId: string;
+        targetNodeId?: string;
+        targetNodeLabel?: string;
+        relation?: SpaceLinkRelation;
+        note?: string;
+      };
+    }): Promise<KnowledgeGraph> => {
+      const targetProfile = activeProfileRef.current;
+      setIsGeneratingCartridge(true);
+      try {
+        const generated = await generateKnowledgeCartridge({
+          topic: params.topic,
+          focusContext: params.focusContext,
+          audienceLevel: params.audienceLevel,
+          nodeCount: params.nodeCount,
+          providerId: params.providerId,
+          modelId: params.modelId,
+          apiKey: params.apiKey,
+          signal: params.signal,
+        });
+
+        const existingGraphs = await store.listGraphsForProfile(targetProfile.profileId);
+        const existingIds = new Set(existingGraphs.map((g) => g.id));
+        let finalId = generated.id;
+        if (existingIds.has(finalId)) {
+          let suffix = 2;
+          while (existingIds.has(`${generated.id}_${suffix}`)) {
+            suffix += 1;
+          }
+          finalId = `${generated.id}_${suffix}`;
+        }
+
+        const finalGraph: KnowledgeGraph =
+          finalId === generated.id ? generated : { ...generated, id: finalId };
+
+        await store.saveGraphForProfile(targetProfile.profileId, finalGraph);
+
+        let createdLink: SpaceLink | null = null;
+        if (
+          params.linkToParent &&
+          params.linkToParent.targetGraphId &&
+          params.linkToParent.targetGraphId !== finalGraph.id
+        ) {
+          const now = new Date();
+          createdLink = SpaceLinkSchema.parse({
+            id: `slink_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+            profileId: targetProfile.profileId,
+            sourceGraphId: finalGraph.id,
+            targetGraphId: params.linkToParent.targetGraphId,
+            ...(params.linkToParent.targetNodeId
+              ? { targetNodeId: params.linkToParent.targetNodeId }
+              : {}),
+            ...(params.linkToParent.targetNodeLabel
+              ? { targetNodeLabel: params.linkToParent.targetNodeLabel }
+              : {}),
+            relation: params.linkToParent.relation ?? 'remediates',
+            ...(params.linkToParent.note?.trim()
+              ? { note: params.linkToParent.note.trim().slice(0, 280) }
+              : {}),
+            createdAt: now.toISOString(),
+          });
+          await store.saveSpaceLink(createdLink);
+        }
+
+        if (activeProfileIdRef.current !== targetProfile.profileId) {
+          return finalGraph;
+        }
+
+        setGraphs((prev) => [...prev, finalGraph]);
+        if (createdLink) {
+          setSpaceLinks((prev) => [...prev, createdLink!]);
+        }
+        activeGraphRef.current = finalGraph;
+        setActiveGraphId(finalGraph.id);
+        setSelectedNodeId(null);
+        setIsChallengeOpen(false);
+        setIsPrimerOpen(false);
+
+        const updatedProfile = ProfileMetadataSchema.parse({
+          ...activeProfileRef.current,
+          activeGraphId: finalGraph.id,
+          updatedAt: new Date().toISOString(),
+        });
+        activeProfileRef.current = updatedProfile;
+        setProfiles((prev) =>
+          prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+        );
+        await store.saveProfile(updatedProfile);
+
+        setStatusNotice({
+          type: 'success',
+          message: createdLink
+            ? `Created linked Knowledge Space "${finalGraph.title}" (${finalGraph.nodes.length} naive concepts).`
+            : `Created new Knowledge Space "${finalGraph.title}" (${finalGraph.nodes.length} naive concepts).`,
+        });
+
+        return finalGraph;
+      } finally {
+        setIsGeneratingCartridge(false);
+      }
+    },
+    [store],
   );
 
   const exportActiveCartridge = useCallback(() => {
@@ -1123,6 +1539,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     activeProfile,
     graphs,
     cartridges: graphs,
+    graphSummaries,
+    spaceLinks: activeSpaceLinks,
+    constellation,
     activeGraph,
     nodeMetrics,
     summaryStats,
@@ -1137,6 +1556,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     isHydrated,
     isExploringTopic,
     isSpawningBridge,
+    isGeneratingCartridge,
     embedderStatus,
     storageBackend: store.backend,
     statusNotice,
@@ -1149,6 +1569,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     loadStarterCartridgeIntoProfile,
     resetActiveGraphToStarter,
     selectCartridge,
+    deleteCartridge,
+    linkSpaces,
+    unlinkSpaces,
     selectNode: (id: string | null) => {
       setSelectedNodeId(id);
       if (id === null) {
@@ -1162,9 +1585,11 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     closePrimer,
     applySessionEvaluation,
     addProposedCandidatesToGraph,
+    addPrerequisiteChainToActiveGraph,
     removeNode,
     spawnBridgeToNode,
     exploreFreeformTopic,
+    createGeneratedCartridge,
     exportActiveCartridge,
     exportActiveCartridgeJson,
     importCartridgeFromJson,

@@ -50,6 +50,7 @@ export type ProfileModalProps = {
   onDeleteProfile: (profileId: string) => Promise<void>;
   onUpdateAudienceLevel: (level: AudienceLevel) => Promise<void>;
   onSelectGraph: (graphId: string) => Promise<void>;
+  onDeleteGraph?: (graphId: string) => Promise<unknown>;
   onLoadStarterCartridge: (starterId: string) => Promise<void>;
   onResetActiveGraph: () => Promise<void>;
   onClose: () => void;
@@ -67,6 +68,7 @@ export function ProfileModal({
   onDeleteProfile,
   onUpdateAudienceLevel,
   onSelectGraph,
+  onDeleteGraph,
   onLoadStarterCartridge,
   onResetActiveGraph,
   onClose,
@@ -74,10 +76,14 @@ export function ProfileModal({
   const [nameDraft, setNameDraft] = useState('');
   const [audienceDraft, setAudienceDraft] = useState<AudienceLevel>('adult_general');
   const [starterDraft, setStarterDraft] = useState<string>(starterCartridges[0]?.id ?? '');
+  const [confirmDeleteGraphId, setConfirmDeleteGraphId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setConfirmDeleteGraphId(null);
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -206,19 +212,57 @@ export function ProfileModal({
               <div className="mt-2 flex flex-wrap gap-2">
                 {profileGraphs.map((g) => {
                   const isCurrent = g.id === activeGraph.id;
+                  const canDelete = Boolean(onDeleteGraph && profileGraphs.length > 1);
+                  const isConfirming = confirmDeleteGraphId === g.id;
                   return (
-                    <button
+                    <div
                       key={g.id}
-                      type="button"
-                      onClick={() => void onSelectGraph(g.id)}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      className={`inline-flex items-center gap-1 rounded-lg border transition ${
                         isCurrent
                           ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-500/20 dark:text-indigo-200'
                           : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                       }`}
                     >
-                      {g.title} ({g.nodes.length})
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => void onSelectGraph(g.id)}
+                        className="px-3 py-1.5 text-xs font-medium"
+                      >
+                        {g.title} ({g.nodes.length})
+                      </button>
+                      {canDelete &&
+                        (isConfirming ? (
+                          <div className="flex items-center gap-1 pr-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteGraphId(null);
+                                void onDeleteGraph!(g.id);
+                              }}
+                              className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-700"
+                            >
+                              Remove
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteGraphId(null)}
+                              className="rounded px-1 py-0.5 text-[10px] text-slate-500 hover:text-slate-700 dark:text-slate-400"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteGraphId(g.id)}
+                            aria-label={`Remove atlas ${g.title}`}
+                            title={`Remove "${g.title}"`}
+                            className="mr-1 rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        ))}
+                    </div>
                   );
                 })}
 

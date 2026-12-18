@@ -1,10 +1,12 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ChallengeDrawer } from '../components/ChallengeDrawer';
-import { ExploreTopicBar } from '../components/ExploreTopicBar';
+import { CreateSpaceModal } from '../components/CreateSpaceModal';
+import { ExploreTopicBar, type DistalTopicNudge } from '../components/ExploreTopicBar';
 import { PrimerDrawer } from '../components/PrimerDrawer';
 import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
+import type { AudienceLevel, RemediationSpaceSuggestion } from '../schema';
 import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
 import type { EmbedderClient } from './embedderClient';
 import { useAtlasState } from './useAtlasState';
@@ -25,7 +27,29 @@ type HarnessProps = {
 
 function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
   const atlas = useAtlasState({ store, embedder });
+  const [distalNudge, setDistalNudge] = useState<DistalTopicNudge | null>(null);
+  const [createSpaceDraft, setCreateSpaceDraft] = useState<{
+    topic: string;
+    focusContext?: string;
+    audienceLevel?: AudienceLevel;
+    syncProfile?: boolean;
+  } | null>(null);
   onExpose(atlas);
+
+  const handleLaunchFoundationsSpace = (suggestion: RemediationSpaceSuggestion) => {
+    setCreateSpaceDraft({
+      topic: suggestion.topic,
+      focusContext: suggestion.focusContext,
+      audienceLevel: suggestion.suggestedAudienceLevel,
+      syncProfile: suggestion.suggestedAudienceLevel !== atlas.activeProfile.audienceLevel,
+    });
+  };
+
+  const handleJumpToPrerequisiteNode = (nodeId: string) => {
+    atlas.closePrimer();
+    atlas.closeChallenge();
+    atlas.selectNode(nodeId);
+  };
 
   return (
     <div>
@@ -33,19 +57,52 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
       <div data-testid="node-count">{atlas.activeGraph.nodes.length}</div>
       <ExploreTopicBar
         isExploring={atlas.isExploringTopic}
+        isGeneratingSpace={atlas.isGeneratingCartridge}
         embedderStatus={atlas.embedderStatus}
-        onExploreTopic={(topic) => atlas.exploreFreeformTopic(topic)}
+        distalNudge={distalNudge}
+        onExploreTopic={async (topic) => {
+          const result = await atlas.exploreFreeformTopic(topic);
+          if (result?.needsSpaceDecision) {
+            setDistalNudge({
+              topic: result.topic,
+              activeGraphTitle: result.activeGraphTitle,
+              closestNodeLabel: result.fit.closestNodeLabel,
+              maxSimilarity: result.fit.maxSimilarity,
+              embedding: result.embedding,
+            });
+          } else {
+            setDistalNudge(null);
+          }
+        }}
+        onOpenNewSpace={() => setCreateSpaceDraft({ topic: '' })}
+        onCreateSpaceFromNudge={(topic) => {
+          setDistalNudge(null);
+          setCreateSpaceDraft({ topic });
+        }}
+        onAddDistalHereAnyway={async (nudge) => {
+          setDistalNudge(null);
+          await atlas.exploreFreeformTopic(nudge.topic, {
+            forcePlace: true,
+            precomputedEmbedding: nudge.embedding,
+          });
+        }}
+        onDismissNudge={() => setDistalNudge(null)}
       />
       {atlas.selectedNode && atlas.selectedSessionContext && atlas.isPrimerOpen && (
         <PrimerDrawer
           profileId={atlas.activeProfile.profileId}
           graphId={atlas.activeGraph.id}
           sessionContext={atlas.selectedSessionContext}
+          existingNodeIds={atlas.activeGraph.nodes.map((n) => n.id)}
           providerId="mock"
           modelId="epistemic-mock-v1"
           apiKey={null}
           store={store}
           mockChunkDelayMs={0}
+          onAddPrerequisiteNodes={atlas.addProposedCandidatesToGraph}
+          onAddPrerequisiteChain={atlas.addPrerequisiteChainToActiveGraph}
+          onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
+          onSelectNode={handleJumpToPrerequisiteNode}
           onStartChallenge={() => atlas.openChallengeForNode(atlas.selectedNode!.id)}
           onOpenSettings={() => {}}
           onClose={atlas.closePrimer}
@@ -61,10 +118,49 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
           mockChunkDelayMs={0}
           onCommitEvaluation={atlas.applySessionEvaluation}
           onAddCandidates={atlas.addProposedCandidatesToGraph}
+          onAddPrerequisiteChain={atlas.addPrerequisiteChainToActiveGraph}
+          onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
+          onSelectNode={handleJumpToPrerequisiteNode}
           onOpenSettings={() => {}}
           onClose={atlas.closeChallenge}
         />
       )}
+      <CreateSpaceModal
+        isOpen={createSpaceDraft !== null}
+        initialTopic={createSpaceDraft?.topic ?? ''}
+        initialFocusContext={createSpaceDraft?.focusContext ?? ''}
+        initialAudienceLevel={createSpaceDraft?.audienceLevel}
+        defaultUpdateProfileAudience={Boolean(createSpaceDraft?.syncProfile)}
+        defaultAudienceLevel={atlas.activeProfile.audienceLevel}
+        activeProvider="mock"
+        activeProviderLabel="Mock Tutor"
+        activeModelId="epistemic-mock-v1"
+        hasActiveApiKey
+        isGenerating={atlas.isGeneratingCartridge}
+        onCreateSpace={async ({
+          topic,
+          focusContext,
+          audienceLevel,
+          alsoUpdateProfileAudience,
+          nodeCount,
+          signal,
+        }) => {
+          const created = await atlas.createGeneratedCartridge({
+            topic,
+            focusContext,
+            audienceLevel,
+            nodeCount,
+            providerId: 'mock',
+            signal,
+          });
+          if (alsoUpdateProfileAudience && audienceLevel !== atlas.activeProfile.audienceLevel) {
+            await atlas.updateActiveProfileAudienceLevel(audienceLevel);
+          }
+          return created;
+        }}
+        onOpenSettings={() => {}}
+        onClose={() => setCreateSpaceDraft(null)}
+      />
     </div>
   );
 }
@@ -376,9 +472,13 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.embedderStatus.state).toBe('ready');
     expect(latestAtlas.activeGraph.nodes.every((n) => n.embedding?.length === 3)).toBe(true);
 
-    // Submit a distant free-form topic through ExploreTopicBar
-    const input = container.querySelector('input[aria-label="Explore topic input"]') as HTMLInputElement;
-    const form = container.querySelector('form[aria-label="Explore any topic"]') as HTMLFormElement;
+    // Submit a distant foreign-domain topic through ExploreTopicBar -> triggers Domain-Fit Nudge first
+    const input = container.querySelector(
+      'input[aria-label="Explore related topic input"]',
+    ) as HTMLInputElement;
+    const form = container.querySelector(
+      'form[aria-label="Explore related topic"]',
+    ) as HTMLFormElement;
     const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
 
     await act(async () => {
@@ -387,6 +487,22 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     });
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushPromises(6);
+
+    // Graph must NOT be mutated while awaiting the learner's decision on the Domain-Fit Nudge Card
+    expect(
+      latestAtlas.activeGraph.nodes.some((n) => n.label === 'Byzantine Mosaic Art'),
+    ).toBe(false);
+    expect(container.textContent).toContain('Create New Space');
+    expect(container.textContent).toContain('Add Here Anyway');
+
+    // Clicking "Add Here Anyway" places the topic with its precomputed [0, 0, 1] embedding in FRONTIER mode
+    const addAnywayBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Add Here Anyway'),
+    )!;
+    await act(async () => {
+      addAnywayBtn.click();
     });
     await flushPromises(6);
 
@@ -659,5 +775,301 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     const kidsGraphs = await store.listGraphsForProfile(kidsProfile.profileId);
     expect(kidsGraphs.some((g) => g.id === kidsOriginalId)).toBe(true);
     expect(kidsGraphs.some((g) => g.id === imported.id)).toBe(true);
+  });
+
+  it('creates an on-the-fly naive Knowledge Space, activates and persists it, and disambiguates duplicate topic IDs', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const originalGraphId = latestAtlas.activeGraph.id;
+
+    let createdFirst!: Awaited<ReturnType<typeof latestAtlas.createGeneratedCartridge>>;
+    await act(async () => {
+      createdFirst = await latestAtlas.createGeneratedCartridge({
+        topic: 'Marine Ecology',
+        focusContext: 'Coral reefs and pelagic food webs',
+        audienceLevel: 'adult_general',
+        nodeCount: 12,
+        providerId: 'mock',
+      });
+    });
+    await flushPromises(4);
+
+    expect(createdFirst.nodes).toHaveLength(12);
+    expect(createdFirst.nodes.every((n) => n.status === 'UNVISITED' && n.proficiency.score === 0)).toBe(
+      true,
+    );
+    expect(latestAtlas.activeGraph.id).toBe(createdFirst.id);
+    expect(latestAtlas.selectedNodeId).toBeNull();
+
+    // Creating a second space with the same subject disambiguates ID instead of overwriting
+    let createdSecond!: Awaited<ReturnType<typeof latestAtlas.createGeneratedCartridge>>;
+    await act(async () => {
+      createdSecond = await latestAtlas.createGeneratedCartridge({
+        topic: 'Marine Ecology',
+        audienceLevel: 'adult_general',
+        nodeCount: 8,
+        providerId: 'mock',
+      });
+    });
+    await flushPromises(4);
+
+    expect(createdSecond.id).not.toBe(createdFirst.id);
+    expect(createdSecond.id).toBe(`${createdFirst.id}_2`);
+    expect(latestAtlas.activeGraph.id).toBe(createdSecond.id);
+
+    const persistedGraphs = await store.listGraphsForProfile(latestAtlas.activeProfile.profileId);
+    expect(persistedGraphs.some((g) => g.id === originalGraphId)).toBe(true);
+    expect(persistedGraphs.some((g) => g.id === createdFirst.id)).toBe(true);
+    expect(persistedGraphs.some((g) => g.id === createdSecond.id)).toBe(true);
+  });
+
+  it('supports inward remediation from PrimerDrawer (prerequisite staircase) and ChallengeDrawer (new Foundations Space + profile register sync)', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // Adult Technical profile starts on adult_expert
+    expect(latestAtlas.activeProfile.audienceLevel).toBe('adult_expert');
+    const targetId = 'self_attention_transformers';
+    const initialNodeCount = latestAtlas.activeGraph.nodes.length;
+
+    // 1. Entry Point (a): PrimerDrawer -> "Need Prerequisites?" -> "Add All (3) as Staircase" -> Jump to Step 1
+    await act(async () => {
+      latestAtlas.openPrimerForNode(targetId);
+    });
+    await flushPromises(6);
+
+    const needPrereqsBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Need Prerequisites?'),
+    )!;
+    expect(needPrereqsBtn).toBeDefined();
+
+    await act(async () => {
+      needPrereqsBtn.click();
+    });
+    await flushPromises(6);
+
+    expect(container.textContent).toContain('Foundations & Remediation Pathway');
+    const addAllBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Add All (3) as Staircase'),
+    )!;
+    expect(addAllBtn).toBeDefined();
+
+    await act(async () => {
+      addAllBtn.click();
+    });
+    await flushPromises(4);
+
+    // 3 naive prerequisite nodes added and wired into targetId
+    expect(latestAtlas.activeGraph.nodes.length).toBe(initialNodeCount + 3);
+    expect(
+      latestAtlas.activeGraph.edges.some(
+        (e) => e.target === targetId && e.relation === 'prerequisite',
+      ),
+    ).toBe(true);
+
+    // Click "Start with Step 1" to jump inward
+    const startStep1Btn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Start with Step 1:'),
+    )!;
+    expect(startStep1Btn).toBeDefined();
+    await act(async () => {
+      startStep1Btn.click();
+    });
+    await flushPromises(2);
+    expect(latestAtlas.isPrimerOpen).toBe(false);
+    expect(latestAtlas.selectedNodeId).not.toBe(targetId);
+    expect(latestAtlas.selectedNodeId).toBeTruthy();
+
+    // 2. Entry Point (b): ChallengeDrawer -> low-quality evaluation -> Remediate -> Launch Foundations Space (with Option 2 register sync)
+    await act(async () => {
+      latestAtlas.openChallengeForNode(targetId);
+    });
+    await flushPromises(4);
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    const sendButton = container.querySelector('button[aria-label="Send response"]') as HTMLButtonElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(textarea, 'Option B');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton.click();
+    });
+    await flushPromises(4);
+
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    )!;
+    await act(async () => {
+      evalButton.click();
+    });
+    await flushPromises(4);
+
+    const remediateBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Build Foundations') || btn.textContent?.includes('Suggest Prerequisites'),
+    )!;
+    expect(remediateBtn).toBeDefined();
+    await act(async () => {
+      remediateBtn.click();
+    });
+    await flushPromises(4);
+
+    const createSpaceBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Create Foundations Space'),
+    )!;
+    expect(createSpaceBtn).toBeDefined();
+    await act(async () => {
+      createSpaceBtn.click();
+    });
+    await flushPromises(2);
+
+    // CreateSpaceModal opens pre-populated with stepped-down register (adult_general) and Option 2 checkbox checked
+    const syncCheckbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(syncCheckbox).not.toBeNull();
+    expect(syncCheckbox.checked).toBe(true);
+
+    const generateBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Generate Space'),
+    )!;
+    await act(async () => {
+      generateBtn.click();
+    });
+    await flushPromises(6);
+
+    // New naive Foundations Space is active AND profile register stepped down to adult_general
+    expect(latestAtlas.activeGraph.title).toContain('Foundations');
+    expect(latestAtlas.activeGraph.nodes.every((n) => n.status === 'UNVISITED')).toBe(true);
+    expect(latestAtlas.activeProfile.audienceLevel).toBe('adult_general');
+  });
+
+  it('auto-links remediation spaces, supports returning directly to the parent node, and manages manual SpaceLinks', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const parentGraphId = latestAtlas.activeGraph.id;
+    const parentNodeId = 'self_attention_transformers';
+
+    // Create a Foundations Space automatically linked back to the parent graph + node
+    let foundationsGraph!: Awaited<ReturnType<typeof latestAtlas.createGeneratedCartridge>>;
+    await act(async () => {
+      foundationsGraph = await latestAtlas.createGeneratedCartridge({
+        topic: 'Linear Algebra Foundations',
+        audienceLevel: 'adult_general',
+        nodeCount: 8,
+        providerId: 'mock',
+        linkToParent: {
+          targetGraphId: parentGraphId,
+          targetNodeId: parentNodeId,
+          targetNodeLabel: 'Self-Attention & Transformers',
+          relation: 'remediates',
+        },
+      });
+    });
+    await flushPromises(4);
+
+    expect(latestAtlas.activeGraph.id).toBe(foundationsGraph.id);
+    expect(latestAtlas.spaceLinks).toHaveLength(1);
+    expect(latestAtlas.spaceLinks[0]?.sourceGraphId).toBe(foundationsGraph.id);
+    expect(latestAtlas.spaceLinks[0]?.targetGraphId).toBe(parentGraphId);
+    expect(latestAtlas.spaceLinks[0]?.targetNodeId).toBe(parentNodeId);
+    expect(latestAtlas.graphSummaries.get(foundationsGraph.id)?.totalNodes).toBe(8);
+
+    // Return portal switches back to parent graph AND highlights parentNodeId
+    await act(async () => {
+      await latestAtlas.selectCartridge(parentGraphId, { selectNodeId: parentNodeId });
+    });
+    await flushPromises(2);
+    expect(latestAtlas.activeGraph.id).toBe(parentGraphId);
+    expect(latestAtlas.selectedNodeId).toBe(parentNodeId);
+
+    // Manual link deduplicates identical pair and unlink removes it cleanly
+    const manualLink = await act(async () =>
+      latestAtlas.linkSpaces({
+        sourceGraphId: parentGraphId,
+        targetGraphId: foundationsGraph.id,
+        relation: 'related',
+      }),
+    );
+    expect(manualLink).not.toBeNull();
+    expect(latestAtlas.spaceLinks).toHaveLength(2);
+
+    const dupLink = await act(async () =>
+      latestAtlas.linkSpaces({
+        sourceGraphId: parentGraphId,
+        targetGraphId: foundationsGraph.id,
+        relation: 'related',
+      }),
+    );
+    expect(dupLink?.id).toBe(manualLink?.id);
+    expect(latestAtlas.spaceLinks).toHaveLength(2);
+
+    await act(async () => {
+      await latestAtlas.unlinkSpaces(manualLink!.id);
+    });
+    expect(latestAtlas.spaceLinks).toHaveLength(1);
+
+    // Deleting the linked foundations space removes it, cascades SpaceLink cleanup, and switches back cleanly
+    let removedActive!: boolean;
+    await act(async () => {
+      await latestAtlas.selectCartridge(foundationsGraph.id);
+    });
+    await act(async () => {
+      removedActive = await latestAtlas.deleteCartridge(foundationsGraph.id);
+    });
+    await flushPromises(3);
+    expect(removedActive).toBe(true);
+    expect(latestAtlas.activeGraph.id).toBe(parentGraphId);
+    expect(latestAtlas.graphs).toHaveLength(1);
+    expect(latestAtlas.spaceLinks).toHaveLength(0);
+
+    // Guard: cannot delete the last remaining Knowledge Space in the profile
+    let removedLast!: boolean;
+    await act(async () => {
+      removedLast = await latestAtlas.deleteCartridge(parentGraphId);
+    });
+    expect(removedLast).toBe(false);
+    expect(latestAtlas.graphs).toHaveLength(1);
   });
 });

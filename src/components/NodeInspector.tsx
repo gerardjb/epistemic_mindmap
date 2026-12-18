@@ -7,14 +7,15 @@ import {
   GitBranch,
   History,
   Layers,
+  Link2,
   Loader2,
   RefreshCw,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import type { KnowledgeNode, SessionContext, SessionMode, SessionRecord } from '../schema';
-import type { ComputedNodeMetrics } from '../services/useAtlasState';
+import type { KnowledgeNode, SessionContext, SessionMode, SessionRecord, SpaceLink } from '../schema';
+import type { ComputedNodeMetrics, GraphSpaceSummary } from '../services/useAtlasState';
 
 const MODE_META: Record<
   SessionMode,
@@ -50,6 +51,8 @@ export type NodeInspectorProps = {
   sessionContext: SessionContext;
   sessionHistory?: SessionRecord[];
   visitedNodes?: KnowledgeNode[];
+  linkedSpaces?: Array<{ link: SpaceLink; summary: GraphSpaceSummary }>;
+  onOpenLinkedSpace?: (graphId: string) => void;
   isSpawningBridge?: boolean;
   onSpawnBridge?: (options: {
     anchorNodeId: string;
@@ -68,6 +71,8 @@ export function NodeInspector({
   sessionContext,
   sessionHistory = [],
   visitedNodes = [],
+  linkedSpaces = [],
+  onOpenLinkedSpace,
   isSpawningBridge = false,
   onSpawnBridge,
   onSelectNode,
@@ -224,6 +229,39 @@ export function NodeInspector({
           </div>
           <p className="mt-1 text-xs opacity-90">{modeInfo.description}</p>
         </div>
+
+        {/* Linked Foundations / Remediation Space Portals */}
+        {linkedSpaces.length > 0 && onOpenLinkedSpace && (
+          <div className="space-y-2 rounded-xl border border-amber-300/80 bg-amber-50/70 p-3 text-xs dark:border-amber-500/35 dark:bg-amber-950/30">
+            <div className="flex items-center gap-1.5 font-semibold text-amber-950 dark:text-amber-200">
+              <Link2 className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              <span>Linked Foundations Space{linkedSpaces.length === 1 ? '' : 's'}</span>
+            </div>
+            <div className="space-y-1.5">
+              {linkedSpaces.map(({ link, summary }) => (
+                <button
+                  key={link.id}
+                  type="button"
+                  onClick={() => onOpenLinkedSpace(summary.graphId)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-2.5 py-2 text-left transition hover:border-amber-400 hover:bg-amber-50/60 dark:border-amber-500/30 dark:bg-slate-900 dark:hover:border-amber-400"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                      {summary.title}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {summary.masteredCount}/{summary.totalNodes} mastered
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
+                    <span>Open</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Stepping-Stone Bridge Generator for Unvisited / Frontier Nodes */}
         {node.status === 'UNVISITED' && sortedVisitedNodes.length > 0 && onSpawnBridge && (

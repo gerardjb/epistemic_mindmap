@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CartographerDiffSchema,
+  GraphSchema,
+  RemediationPlanSchema,
   SessionContextSchema,
   type AudienceLevel,
   type ChatMessage,
@@ -24,9 +26,15 @@ import {
   evaluateSessionTranscript,
   extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
+  extractAndParseCartridgeDraft,
+  extractAndParseRemediationPlan,
   fetchAvailableModels,
   generateBridgeNodes,
+  generateKnowledgeCartridge,
+  generateRemediationPlan,
+  materializeNaiveKnowledgeGraph,
   resolveOpenRouterReferer,
+  stepDownAudienceLevel,
   StreamTimeoutError,
   streamNodePrimer,
   streamPrimerFollowUp,
@@ -619,5 +627,162 @@ describe('Streaming Expository Primer Agent', () => {
       mockChunkDelayMs: 0,
     });
     expect(plotReply).toContain('"type":"plot"');
+  });
+});
+
+describe('On-the-Fly Knowledge Space Cartridge Curator', () => {
+  it('generates valid 100% naive KnowledgeGraphs in Mock mode for Focused (8), Standard (12), and Deep (16) presets', async () => {
+    for (const nodeCount of [8, 12, 16]) {
+      const graph = await generateKnowledgeCartridge({
+        topic: 'Tunisia: History & Culture',
+        focusContext: 'Carthage, regional cuisine, and modern society',
+        audienceLevel: 'adult_general',
+        nodeCount,
+        providerId: 'mock',
+      });
+
+      expect(() => GraphSchema.parse(graph)).not.toThrow();
+      expect(graph.nodes).toHaveLength(nodeCount);
+      expect(graph.defaultAudienceLevel).toBe('adult_general');
+      expect(graph.edges.length).toBeGreaterThanOrEqual(nodeCount - 1);
+
+      // Every generated node MUST be strictly naive with no LLM-invented scores or embeddings
+      for (const node of graph.nodes) {
+        expect(node.status).toBe('UNVISITED');
+        expect(node.proficiency.score).toBe(0);
+        expect(node.proficiency.stabilityDays).toBe(0);
+        expect(node.proficiency.lastReviewed).toBeNull();
+        expect(node.proficiency.evidenceCount).toBe(0);
+        expect(node.proficiency.hasCausalExplanation).toBe(false);
+        expect(node.embedding).toBeUndefined();
+      }
+    }
+  });
+
+  it('extracts messy fenced/thinking JSON, normalizes edge aliases, strips self-loops/dangling edges, and connects orphans', () => {
+    const rawLlmOutput = `<think>Planning the graph...</think>
+Here is your cartridge:
+\`\`\`json
+{
+  "title": "Jazz Harmony",
+  "description": "Core tonal and modal jazz harmony.",
+  "nodes": [
+    { "id": "Intervals", "label": "Intervals & Scale Degrees", "summary": "Distances between pitches." },
+    { "id": "Intervals", "label": "Chord Tones & Triads", "summary": "Stacking thirds over roots." },
+    { "id": "ii_v_i", "label": "ii-V-I Cadences", "summary": "Functional turnaround progression." },
+    { "id": "modal_interchange", "label": "Modal Interchange", "summary": "Borrowing chords from parallel modes." },
+  ],
+  "edges": [
+    { "from": "Intervals", "to": "ii_v_i", "type": "prerequisite", "weight": 0.85 },
+    { "source": "ii_v_i", "target": "ii_v_i", "relation": "related", "weight": 0.9 },
+    { "source": "ii_v_i", "target": "nonexistent_node", "relation": "extends", "weight": 0.7 },
+  ]
+}
+\`\`\``;
+
+    const draft = extractAndParseCartridgeDraft(rawLlmOutput);
+    expect(draft.title).toBe('Jazz Harmony');
+    expect(draft.nodes).toHaveLength(4);
+
+    const graph = materializeNaiveKnowledgeGraph(draft, 'adult_expert', 'Jazz Harmony');
+
+    expect(() => GraphSchema.parse(graph)).not.toThrow();
+    expect(graph.nodes).toHaveLength(4);
+    // Colliding IDs were deduplicated
+    expect(new Set(graph.nodes.map((n) => n.id)).size).toBe(4);
+    // No self-loops or dangling edges survived
+    const validIds = new Set(graph.nodes.map((n) => n.id));
+    for (const edge of graph.edges) {
+      expect(edge.source).not.toBe(edge.target);
+      expect(validIds.has(edge.source)).toBe(true);
+      expect(validIds.has(edge.target)).toBe(true);
+    }
+    // Every node has at least one incident edge (orphans connected cleanly)
+    for (const node of graph.nodes) {
+      expect(graph.edges.some((e) => e.source === node.id || e.target === node.id)).toBe(true);
+      expect(node.status).toBe('UNVISITED');
+      expect(node.proficiency.score).toBe(0);
+    }
+  });
+});
+
+describe('Inward Remediation Agent (Prerequisites & Foundations Space)', () => {
+  it('steps down audience levels cleanly toward gentler registers', () => {
+    expect(stepDownAudienceLevel('adult_expert')).toBe('adult_general');
+    expect(stepDownAudienceLevel('adult_general')).toBe('youth_middle_high');
+    expect(stepDownAudienceLevel('youth_middle_high')).toBe('child_elementary');
+    expect(stepDownAudienceLevel('child_elementary')).toBe('child_elementary');
+  });
+
+  it('generates valid Mock remediation plans for both primer and challenge origins with misconceptions', async () => {
+    const primerPlan = await generateRemediationPlan({
+      context: makeContext({ sessionMode: 'FRONTIER' }),
+      origin: 'primer',
+      existingNodeIds: ['self_attention_transformers'],
+      learnerQuestions: ['What even is a dot product?'],
+      providerId: 'mock',
+    });
+
+    expect(() => RemediationPlanSchema.parse(primerPlan)).not.toThrow();
+    expect(primerPlan.origin).toBe('primer');
+    expect(primerPlan.prerequisiteNodes.length).toBeGreaterThanOrEqual(2);
+    expect(
+      primerPlan.prerequisiteNodes.every((n) => n.relationToTarget === 'prerequisite'),
+    ).toBe(true);
+    expect(primerPlan.recommendedSpace.suggestedAudienceLevel).toBe('adult_general');
+
+    const challengePlan = await generateRemediationPlan({
+      context: makeContext({ sessionMode: 'FRONTIER' }),
+      origin: 'challenge',
+      existingNodeIds: ['self_attention_transformers'],
+      misconceptions: ['Confuses primitive polynomials with irreducible polynomials'],
+      evidenceSummary: 'Struggled with polynomial ring primitives.',
+      reasoningQuality: 1,
+      providerId: 'mock',
+    });
+
+    expect(() => RemediationPlanSchema.parse(challengePlan)).not.toThrow();
+    expect(challengePlan.origin).toBe('challenge');
+    expect(challengePlan.recommendedSpace.focusContext).toContain(
+      'Confuses primitive polynomials with irreducible polynomials',
+    );
+  });
+
+  it('extracts messy fenced/thinking remediation JSON, forces prerequisite relation, and strips self-target', () => {
+    const raw = `<think>Stepping down...</think>
+\`\`\`json
+{
+  "diagnosisSummary": "Needs polynomial factoring and modular arithmetic first.",
+  "prerequisites": [
+    { "id": "self_attention_transformers", "label": "Self Target Duplicate", "summary": "Should get renamed or excluded." },
+    { "id": "poly_div", "label": "Polynomial Long Division", "summary": "Dividing polynomials with remainders.", "relationToTarget": "extends", "why": "Core mechanic for irreducibility." },
+    { "id": "mod_arith", "label": "Modular Arithmetic", "summary": "Arithmetic modulo prime p.", "why": "Foundation for finite fields." },
+  ],
+  "newSpace": {
+    "topic": "Polynomial Algebra Foundations",
+    "focus": "Polynomial arithmetic, factoring, and modular arithmetic.",
+    "audienceLevel": "youth_middle_high",
+    "rationale": "Builds concrete intuition before abstract rings.",
+  }
+}
+\`\`\``;
+
+    const plan = extractAndParseRemediationPlan(
+      raw,
+      'self_attention_transformers',
+      'challenge',
+      'Polynomial Rings',
+      'adult_expert',
+    );
+
+    expect(plan.targetNodeId).toBe('self_attention_transformers');
+    expect(plan.prerequisiteNodes.every((n) => n.id !== 'self_attention_transformers')).toBe(true);
+    expect(plan.prerequisiteNodes.every((n) => n.relationToTarget === 'prerequisite')).toBe(true);
+    expect(plan.recommendedSpace.topic).toBe('Polynomial Algebra Foundations');
+    expect(plan.recommendedSpace.suggestedAudienceLevel).toBe('youth_middle_high');
+
+    // Cartographer prompt also steers struggling sessions toward prerequisite suggestions
+    const cartoPrompt = buildCartographerSystemPrompt(makeContext(), ['self_attention_transformers']);
+    expect(cartoPrompt).toContain('relationToTarget: "prerequisite"');
   });
 });

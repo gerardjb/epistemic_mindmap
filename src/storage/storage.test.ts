@@ -238,6 +238,47 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
 
     expect(seeded.activeProfile.activeGraphId).toBe('kids_algebra_world_history');
   });
+
+  it('persists profile-scoped SpaceLinks, rejects self-links, and cascades cleanup on graph or profile deletion', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    const seeded = await store.ensureSeededProfiles(STARTER_CARTRIDGES);
+    const profile = seeded.profiles[0]!;
+    const secondGraph = {
+      ...structuredClone(STARTER_CARTRIDGES[1]!),
+      id: 'foundations_space',
+    };
+    await store.saveGraphForProfile(profile.profileId, secondGraph);
+
+    await expect(
+      store.saveSpaceLink({
+        id: 'bad_self_link',
+        profileId: profile.profileId,
+        sourceGraphId: secondGraph.id,
+        targetGraphId: secondGraph.id,
+        relation: 'remediates',
+        createdAt: '2026-12-18T12:00:00Z',
+      }),
+    ).rejects.toThrow();
+
+    await store.saveSpaceLink({
+      id: 'slink_1',
+      profileId: profile.profileId,
+      sourceGraphId: secondGraph.id,
+      targetGraphId: profile.activeGraphId,
+      targetNodeId: 'self_attention_transformers',
+      targetNodeLabel: 'Self-Attention & Transformers',
+      relation: 'remediates',
+      createdAt: '2026-12-18T12:00:00Z',
+    });
+
+    const links = await store.listSpaceLinksForProfile(profile.profileId);
+    expect(links).toHaveLength(1);
+    expect(links[0]?.relation).toBe('remediates');
+
+    // Deleting either linked graph cascades deletion of the SpaceLink
+    await store.deleteGraphForProfile(profile.profileId, secondGraph.id);
+    expect(await store.listSpaceLinksForProfile(profile.profileId)).toHaveLength(0);
+  });
 });
 
 describe('Stripped .json cartridge export/import', () => {

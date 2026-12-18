@@ -6,6 +6,7 @@ on:
       - master
       - main
       - alpha1
+      - dev
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,10 @@ jobs:
             subpath: "alpha1"
             db_name: "epistemic-atlas-alpha1"
             default_cartridge_id: "tunisia_history_culture"
+          - branch: dev
+            subpath: "dev"
+            db_name: "epistemic-atlas-dev"
+            default_cartridge_id: ""
 
     steps:
       - name: Check whether branch exists on remote

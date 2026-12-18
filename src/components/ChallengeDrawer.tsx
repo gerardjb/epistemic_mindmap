@@ -23,13 +23,16 @@ import type {
   CartographerDiff,
   ChatMessage,
   ProviderId,
+  RemediationSpaceSuggestion,
   SessionContext,
   SessionMode,
 } from '../schema';
 import type { SessionEvaluationOutcome } from '../services/useAtlasState';
 import { useChallengeSession } from '../services/useChallengeSession';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
+import { useRemediation } from '../services/useRemediation';
 import { useVoiceMode } from '../services/useVoiceMode';
+import { RemediationPlanPanel } from './RemediationPlanPanel';
 import { RichMessageContent } from './RichMessageContent';
 
 const MODE_STYLE: Record<
@@ -77,6 +80,12 @@ export type ChallengeDrawerProps = {
     providerId: ProviderId;
   }) => Promise<SessionEvaluationOutcome>;
   onAddCandidates: (targetNodeId: string, candidates: readonly CandidateNode[]) => Promise<unknown>;
+  onAddPrerequisiteChain?: (
+    targetNodeId: string,
+    prerequisites: readonly CandidateNode[],
+  ) => Promise<{ addedNodeIds: string[]; chainNodeIds: string[] }>;
+  onLaunchFoundationsSpace?: (suggestion: RemediationSpaceSuggestion) => void;
+  onSelectNode?: (nodeId: string) => void;
   onOpenSettings: () => void;
   onClose: () => void;
 };
@@ -113,6 +122,9 @@ export function ChallengeDrawer({
   mockChunkDelayMs,
   onCommitEvaluation,
   onAddCandidates,
+  onAddPrerequisiteChain,
+  onLaunchFoundationsSpace,
+  onSelectNode,
   onOpenSettings,
   onClose,
 }: ChallengeDrawerProps) {
@@ -159,9 +171,29 @@ export function ChallengeDrawer({
     onCommitEvaluation,
   });
 
+  const remediation = useRemediation({
+    sessionContext: activeContext,
+    origin: 'challenge',
+    existingNodeIds,
+    providerId,
+    modelId,
+    apiKey,
+  });
+
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, streamingText, evaluation]);
+  }, [messages.length, streamingText, evaluation, remediation.plan, remediation.isLoading]);
+
+  const canRemediate = Boolean(onAddPrerequisiteChain && onLaunchFoundationsSpace);
+
+  const handleRequestRemediation = () => {
+    if (!evaluation) return;
+    void remediation.requestPlan({
+      misconceptions: evaluation.diff.misconceptionsDetected,
+      evidenceSummary: evaluation.diff.evidenceSummary,
+      reasoningQuality: evaluation.diff.reasoningQuality,
+    });
+  };
 
   // Stop active mic when switching target node
   useEffect(() => {
@@ -519,6 +551,62 @@ export function ChallengeDrawer({
               </div>
             )}
 
+            {/* On-Demand Inward Remediation (Tailored to Session Misconceptions & Gaps) */}
+            {canRemediate && (
+              <div className="space-y-2.5 pt-1">
+                {!remediation.plan && !remediation.isLoading && (
+                  <button
+                    type="button"
+                    onClick={handleRequestRemediation}
+                    className={`flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      evaluation.diff.reasoningQuality <= 2 ||
+                      evaluation.diff.misconceptionsDetected.length > 0
+                        ? 'border-amber-400 bg-amber-100/90 text-amber-950 shadow-2xs hover:bg-amber-200/80 dark:border-amber-500/50 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60'
+                        : 'border-slate-300 bg-white text-slate-700 hover:border-amber-400 hover:bg-amber-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-amber-500/50'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>
+                      {evaluation.diff.misconceptionsDetected.length > 0
+                        ? 'Remediate Flagged Gaps · Build Foundations'
+                        : 'Need Foundations? Suggest Prerequisites'}
+                    </span>
+                  </button>
+                )}
+
+                {(remediation.isLoading || remediation.error || remediation.plan) && (
+                  <RemediationPlanPanel
+                    plan={remediation.plan}
+                    isLoading={remediation.isLoading}
+                    error={remediation.error}
+                    isMissingKeyError={remediation.isMissingKeyError}
+                    existingNodeIds={existingNodeIds}
+                    onRetry={handleRequestRemediation}
+                    onCancel={remediation.cancel}
+                    onOpenSettings={onOpenSettings}
+                    onAddSinglePrerequisite={(candidate) =>
+                      onAddCandidates(activeContext.targetNode.id, [candidate])
+                    }
+                    onAddAllPrerequisites={(prerequisites) =>
+                      onAddPrerequisiteChain!(activeContext.targetNode.id, prerequisites)
+                    }
+                    onLaunchFoundationsSpace={(suggestion) => {
+                      stopListening();
+                      onLaunchFoundationsSpace!(suggestion);
+                    }}
+                    onJumpToNode={
+                      onSelectNode
+                        ? (nodeId) => {
+                            stopListening();
+                            onSelectNode(nodeId);
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
+            )}
+
             {/* Proposed Adjacent Candidate Nodes */}
             {evaluation.diff.proposedAdjacentNodes.length > 0 && (
               <div className="space-y-2 pt-1">
@@ -573,7 +661,10 @@ export function ChallengeDrawer({
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={restartSession}
+                onClick={() => {
+                  remediation.reset();
+                  restartSession();
+                }}
                 className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 Practice Again

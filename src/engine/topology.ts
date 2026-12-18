@@ -1,6 +1,7 @@
 import type {
   AnchorNodeContext,
   BridgePathProposal,
+  CandidateNode,
   EdgeRelation,
   KnowledgeEdge,
   KnowledgeGraph,
@@ -10,6 +11,13 @@ import type {
 import { computeRetentionProbability, needsReview } from './mastery';
 
 export const SCAFFOLD_DISTANCE_THRESHOLD = 0.35;
+/**
+ * Calibrated for 384-dim MiniLM-L6-v2 sentence embeddings:
+ * - Same-field frontier concepts typically score ~0.22–0.45 against at least one node in the atlas.
+ * - Unrelated/foreign domains typically score < 0.22 against EVERY node in the active graph.
+ */
+export const FOREIGN_DOMAIN_SIMILARITY_THRESHOLD = 0.22;
+export const MIN_EMBEDDED_NODES_FOR_FIT_CHECK = 3;
 
 export type NodeVisualCategory =
   | 'VISITED_MASTERED'
@@ -599,6 +607,134 @@ export function addBridgePathToGraph(
   };
 }
 
+export type AddPrerequisiteChainResult = {
+  graph: KnowledgeGraph;
+  addedNodeIds: string[];
+  chainNodeIds: string[];
+};
+
+/**
+ * Pure deterministic helper that inserts an ordered staircase of inward prerequisite nodes
+ * leading INTO `targetNodeId` (`P1 -> P2 -> ... -> Pk -> targetNodeId`).
+ *
+ * Works even on 100% naive graphs with zero visited anchors:
+ * - Deduplicates against existing node IDs and labels.
+ * - Initializes all newly inserted nodes strictly as `UNVISITED` with 0 proficiency.
+ * - Wires directed `prerequisite` edges pointing forward from foundational -> target.
+ */
+export function addPrerequisiteChainToGraph(
+  graph: KnowledgeGraph,
+  targetNodeId: string,
+  prerequisites: readonly CandidateNode[],
+  embeddingsById?: Readonly<Record<string, number[]>>,
+): AddPrerequisiteChainResult {
+  const targetNode = graph.nodes.find((n) => n.id === targetNodeId);
+  if (!targetNode) {
+    throw new Error(`Target node "${targetNodeId}" not found in graph "${graph.id}".`);
+  }
+  if (prerequisites.length === 0) {
+    return {
+      graph,
+      addedNodeIds: [],
+      chainNodeIds: [targetNode.id],
+    };
+  }
+
+  const existingIds = new Set(graph.nodes.map((n) => n.id));
+  const nextNodes: KnowledgeNode[] = [...graph.nodes];
+  const nextEdges: KnowledgeEdge[] = [...graph.edges];
+  const addedNodeIds: string[] = [];
+  const resolvedPrereqIds: string[] = [];
+
+  const hasEdge = (a: string, b: string) =>
+    nextEdges.some(
+      (edge) =>
+        (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
+    );
+
+  for (const prereq of prerequisites) {
+    const cleanLabel = prereq.label.trim();
+    if (!cleanLabel) continue;
+
+    const existingByLabel = nextNodes.find(
+      (n) => n.label.trim().toLowerCase() === cleanLabel.toLowerCase(),
+    );
+
+    let prereqId: string;
+    if (existingByLabel) {
+      prereqId = existingByLabel.id;
+    } else {
+      const baseId = slugifyTopicId(prereq.id || cleanLabel);
+      prereqId = baseId;
+      let suffix = 2;
+      while (existingIds.has(prereqId)) {
+        prereqId = `${baseId}_${suffix}`;
+        suffix += 1;
+      }
+      existingIds.add(prereqId);
+
+      const providedVector = embeddingsById?.[prereq.id] ?? embeddingsById?.[prereqId];
+      const resolvedEmbedding =
+        providedVector && providedVector.length > 0 ? providedVector : undefined;
+
+      nextNodes.push({
+        id: prereqId,
+        label: cleanLabel,
+        summary: prereq.summary.trim(),
+        domain: prereq.domain?.trim() || targetNode.domain || 'Foundations',
+        ...(resolvedEmbedding ? { embedding: resolvedEmbedding } : {}),
+        status: 'UNVISITED',
+        proficiency: {
+          score: 0,
+          stabilityDays: 0,
+          lastReviewed: null,
+          evidenceCount: 0,
+          hasCausalExplanation: false,
+        },
+        misconceptions: [],
+      });
+      addedNodeIds.push(prereqId);
+    }
+
+    if (prereqId !== targetNode.id && !resolvedPrereqIds.includes(prereqId)) {
+      resolvedPrereqIds.push(prereqId);
+    }
+  }
+
+  if (resolvedPrereqIds.length === 0) {
+    return {
+      graph,
+      addedNodeIds: [],
+      chainNodeIds: [targetNode.id],
+    };
+  }
+
+  // Wire ordered staircase: P1 -> P2 -> ... -> Pk -> targetNode
+  const chainNodeIds = [...resolvedPrereqIds, targetNode.id];
+  for (let i = 0; i < chainNodeIds.length - 1; i += 1) {
+    const src = chainNodeIds[i]!;
+    const tgt = chainNodeIds[i + 1]!;
+    if (src !== tgt && !hasEdge(src, tgt)) {
+      nextEdges.push({
+        source: src,
+        target: tgt,
+        relation: 'prerequisite',
+        weight: 0.78,
+      });
+    }
+  }
+
+  return {
+    graph: {
+      ...graph,
+      nodes: nextNodes,
+      edges: nextEdges,
+    },
+    addedNodeIds,
+    chainNodeIds,
+  };
+}
+
 /**
  * Pure helper that merges computed 384-dim node embeddings into a KnowledgeGraph
  * without mutating any other node or edge fields.
@@ -670,6 +806,77 @@ function computeLexicalOverlap(a: Set<string>, b: Set<string>): number {
   }
   if (shared === 0) return 0;
   return shared / Math.sqrt(a.size * b.size);
+}
+
+export type TopicGraphFitAssessment = {
+  evaluated: boolean;
+  isDistal: boolean;
+  maxSimilarity: number | null;
+  closestNodeId: string | null;
+  closestNodeLabel: string | null;
+  embeddedNodeCount: number;
+};
+
+/**
+ * Pure deterministic semantic-fit check comparing a candidate topic embedding against
+ * EVERY embedded node in the active graph (not only the visited center of mass).
+ *
+ * Returns `isDistal: true` when at least `MIN_EMBEDDED_NODES_FOR_FIT_CHECK` nodes have
+ * matching-dimension embeddings and even the single closest node in the graph falls
+ * below `threshold`, signaling that the topic likely belongs in its own Knowledge Space.
+ */
+export function assessTopicFitInGraph(
+  graph: KnowledgeGraph,
+  topicEmbedding?: readonly number[] | null,
+  threshold = FOREIGN_DOMAIN_SIMILARITY_THRESHOLD,
+): TopicGraphFitAssessment {
+  if (!topicEmbedding || topicEmbedding.length === 0) {
+    return {
+      evaluated: false,
+      isDistal: false,
+      maxSimilarity: null,
+      closestNodeId: null,
+      closestNodeLabel: null,
+      embeddedNodeCount: 0,
+    };
+  }
+
+  const dim = topicEmbedding.length;
+  const embeddedNodes = graph.nodes.filter(
+    (node): node is KnowledgeNode & { embedding: number[] } =>
+      Array.isArray(node.embedding) && node.embedding.length === dim,
+  );
+
+  if (embeddedNodes.length < MIN_EMBEDDED_NODES_FOR_FIT_CHECK) {
+    return {
+      evaluated: false,
+      isDistal: false,
+      maxSimilarity: null,
+      closestNodeId: null,
+      closestNodeLabel: null,
+      embeddedNodeCount: embeddedNodes.length,
+    };
+  }
+
+  let bestSim = -1;
+  let bestNode: KnowledgeNode | null = null;
+  for (const node of embeddedNodes) {
+    const sim = cosineSimilarity(topicEmbedding, node.embedding);
+    if (sim > bestSim) {
+      bestSim = sim;
+      bestNode = node;
+    }
+  }
+
+  const roundedSim = roundTo(Math.max(0, bestSim), 4);
+  return {
+    evaluated: true,
+    isDistal: roundedSim < threshold,
+    maxSimilarity: roundedSim,
+    closestNodeId: bestNode?.id ?? null,
+    closestNodeLabel: bestNode?.label ?? null,
+    embeddedNodeCount: embeddedNodes.length,
+  };
 }
 
 export type AddFreeformTopicInput = {

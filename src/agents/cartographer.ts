@@ -34,7 +34,7 @@ export function buildCartographerSystemPrompt(
     '- Set demonstratedCausalReasoning = true ONLY when the learner articulated an explicit free-text causal explanation.',
     '- Set usedMultipleChoiceOnly = true if the learner only selected options without justifying them in free text.',
     '- Record specific misconceptionsDetected and any previously flagged misconceptions that were resolvedMisconceptions.',
-    '- Propose 0 to 2 high-value adjacent candidate nodes in proposedAdjacentNodes with snake_case IDs that DO NOT collide with existing node IDs.',
+    '- Propose 0 to 2 high-value adjacent candidate nodes in proposedAdjacentNodes with snake_case IDs that DO NOT collide with existing node IDs. When reasoningQuality <= 2 or misconceptionsDetected is non-empty, prefer foundational relationToTarget: "prerequisite" nodes that remediate the root gap rather than harder extensions.',
     `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
     '',
     `Audience level: ${context.pedagogicalConstraints.audienceLevel}`,

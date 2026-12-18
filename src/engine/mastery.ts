@@ -243,11 +243,12 @@ export function addCandidateNodesToGraph(
     }
 
     if (cleanId !== targetNodeId && !hasEdge(targetNodeId, cleanId)) {
+      const isPrerequisite = candidate.relationToTarget === 'prerequisite';
       nextEdges.push({
-        source: targetNodeId,
-        target: cleanId,
+        source: isPrerequisite ? cleanId : targetNodeId,
+        target: isPrerequisite ? targetNodeId : cleanId,
         relation: candidate.relationToTarget,
-        weight: DEFAULT_CANDIDATE_EDGE_WEIGHT,
+        weight: isPrerequisite ? 0.78 : DEFAULT_CANDIDATE_EDGE_WEIGHT,
       });
     }
   }
