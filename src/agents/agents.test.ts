@@ -863,6 +863,45 @@ describe('Task-Based Model Router & Automatic Tier Fallback', () => {
     expect(manualPinned.fallbackModelIds).toEqual([]);
   });
 
+  it('picks the highest semantic version descending and prefers stable over preview when catalog is sorted ascending', () => {
+    const ascendingCatalog = [
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash-image',
+      'gemini-3.8-flash-lite',
+      'gemini-3.8-flash-lite-001',
+      'gemini-3.8-flash-lite-preview',
+      'gemini-4-hydrogen',
+      'gemini-helium',
+    ];
+
+    expect(resolveTierModelsForProvider('google', ascendingCatalog)).toEqual({
+      deep: 'gemini-helium',
+      balanced: 'gemini-4-hydrogen',
+      lite: 'gemini-3.8-flash-lite',
+    });
+
+    const versionedStandardCatalog = [
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+      'gemini-3.1-flash',
+      'gemini-3.5-flash-lite-preview-05-10',
+      'gemini-3.8-flash',
+      'gemini-3.8-flash-image',
+      'gemini-3.8-flash-lite-preview-06-17',
+      'gemini-3.10-pro-preview',
+      'gemini-4.0-flash-lite',
+    ];
+
+    expect(resolveTierModelsForProvider('google', versionedStandardCatalog)).toEqual({
+      deep: 'gemini-3.10-pro-preview',
+      balanced: 'gemini-3.8-flash',
+      lite: 'gemini-4.0-flash-lite',
+    });
+  });
+
   it('automatically steps down on 429/404 errors in withModelFallback while rethrowing non-retryable errors', async () => {
     expect(isRetryableModelFallbackError(new Error('429 RESOURCE_EXHAUSTED'))).toBe(true);
     expect(isRetryableModelFallbackError(new Error('404 model not found'))).toBe(true);

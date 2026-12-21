@@ -59,6 +59,60 @@ const STATIC_TIER_DEFAULTS: Record<ProviderId, TierModelMap> = {
   },
 };
 
+const NON_TEXT_VARIANT_PATTERN =
+  /(?:^|[-_])(image|tts|audio|live|robotics|computer-use|transcribe|vision-only|embed|embedding)(?:$|[-_])/i;
+
+const PRE_RELEASE_PATTERN = /(?:^|[-_])(preview|exp|experimental|beta|alpha)(?:$|[-_])/i;
+
+const REVISION_SUFFIX_PATTERN = /(?:-\d{2,}|-latest)$/i;
+
+/**
+ * Extracts the primary semantic version tuple from a model ID
+ * (e.g., `gemini-3.8-flash-lite-preview-06-17` -> `[3, 8]`, `gemini-4-hydrogen` -> `[4]`,
+ * `claude-3-7-sonnet` -> `[3, 7]`).
+ */
+function extractPrimaryVersion(modelId: string): number[] {
+  const match = modelId.match(/(?:^|[-/])(\d+(?:\.\d+)*(?:-\d{1,2})?)(?=$|[-/a-z])/i);
+  if (!match?.[1]) return [];
+  return match[1]
+    .split(/[.-]/)
+    .map((part) => Number.parseInt(part, 10))
+    .filter((num) => Number.isFinite(num));
+}
+
+function compareVersionTuples(a: readonly number[], b: readonly number[]): number {
+  const maxLen = Math.max(a.length, b.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const segA = a[i] ?? 0;
+    const segB = b[i] ?? 0;
+    if (segA !== segB) return segA - segB;
+  }
+  return 0;
+}
+
+/**
+ * Compares two matched catalog model IDs so the newest, most canonical release sorts first:
+ * 1. Highest primary numeric version (e.g., `4.0 > 3.8 > 3.5 > 3.1 > 2.5`)
+ * 2. Stable releases before `-preview` / `-exp` / `-beta` / `-alpha` on equal version ties
+ * 3. Canonical unpinned IDs before `-001` / `-06-17` / `-latest` suffixes; otherwise newer suffix first
+ */
+function compareCatalogCandidatesDescending(a: string, b: string): number {
+  const versionDiff = compareVersionTuples(extractPrimaryVersion(b), extractPrimaryVersion(a));
+  if (versionDiff !== 0) return versionDiff;
+
+  const aPreRelease = PRE_RELEASE_PATTERN.test(a) ? 1 : 0;
+  const bPreRelease = PRE_RELEASE_PATTERN.test(b) ? 1 : 0;
+  if (aPreRelease !== bPreRelease) return aPreRelease - bPreRelease;
+
+  const aHasRevisionSuffix = REVISION_SUFFIX_PATTERN.test(a) ? 1 : 0;
+  const bHasRevisionSuffix = REVISION_SUFFIX_PATTERN.test(b) ? 1 : 0;
+  if (aHasRevisionSuffix !== bHasRevisionSuffix) {
+    return aHasRevisionSuffix - bHasRevisionSuffix;
+  }
+
+  return b.localeCompare(a);
+}
+
 function findBestCatalogMatch(
   catalog: readonly string[],
   matchers: readonly (string | RegExp)[],
@@ -69,8 +123,11 @@ function findBestCatalogMatch(
       const exact = catalog.find((id) => id.toLowerCase() === matcher.toLowerCase());
       if (exact) return exact;
     } else {
-      const matched = catalog.find((id) => matcher.test(id));
-      if (matched) return matched;
+      const matches = catalog.filter((id) => matcher.test(id));
+      if (matches.length > 0) {
+        matches.sort(compareCatalogCandidatesDescending);
+        return matches[0] ?? null;
+      }
     }
   }
   return null;
@@ -81,7 +138,7 @@ function findBestCatalogMatch(
  * When live discovered model IDs from the user's API key are available (e.g., Google AI Studio
  * `/v1beta/models`), dynamically matches the highest-priority enabled model per tier so both
  * `gemini-helium` / `gemini-4-hydrogen` / `gemini-decision-2` keys AND standard public
- * `gemini-2.5-*` / `gemini-3.*` keys work out of the box without 404s.
+ * `gemini-2.5-*` / `gemini-3.*` / `gemini-4.*` keys work out of the box without 404s.
  */
 export function resolveTierModelsForProvider(
   providerId: ProviderId,
@@ -93,32 +150,30 @@ export function resolveTierModelsForProvider(
   }
 
   if (providerId === 'google') {
+    const textCatalog = discoveredModelIds.filter((id) => !NON_TEXT_VARIANT_PATTERN.test(id));
+    const googleCatalog = textCatalog.length > 0 ? textCatalog : discoveredModelIds;
+
     const balanced =
-      findBestCatalogMatch(discoveredModelIds, [
+      findBestCatalogMatch(googleCatalog, [
         'gemini-4-hydrogen',
         /hydrogen|hydron/i,
-        /^gemini-3[.\d]*-flash(?!-lite)/i,
-        'gemini-2.5-flash',
-        /^gemini-2\.5-flash(?!-lite)/i,
+        /^gemini-\d+(?:\.\d+)*-flash(?!-lite)/i,
         /flash(?!-lite)/i,
       ]) ?? defaults.balanced;
 
     const deep =
-      findBestCatalogMatch(discoveredModelIds, [
+      findBestCatalogMatch(googleCatalog, [
         'gemini-helium',
         /helium/i,
-        /^gemini-3[.\d]*-pro/i,
-        'gemini-2.5-pro',
-        /^gemini-2\.5-pro/i,
+        /^gemini-\d+(?:\.\d+)*-pro/i,
         /\bpro\b/i,
       ]) ?? balanced;
 
     const lite =
-      findBestCatalogMatch(discoveredModelIds, [
+      findBestCatalogMatch(googleCatalog, [
         'gemini-decision-2',
         /decision/i,
-        /^gemini-3[.\d]*-flash-lite/i,
-        'gemini-2.5-flash-lite',
+        /^gemini-\d+(?:\.\d+)*-flash-lite/i,
         /flash-lite/i,
       ]) ?? balanced;
 
