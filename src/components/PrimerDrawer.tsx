@@ -25,6 +25,7 @@ import {
 import type {
   AudienceLevel,
   CandidateNode,
+  ModelRoutingMode,
   ProviderId,
   RemediationSpaceSuggestion,
   SessionContext,
@@ -123,6 +124,7 @@ export type PrimerDrawerProps = {
   fastDecisionModelId?: string;
   remediationModelId?: string;
   remediationFallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
   apiKey: string | null;
   store?: AtlasPersistenceStore;
   mockChunkDelayMs?: number;
@@ -152,6 +154,7 @@ export function PrimerDrawer({
   fastDecisionModelId,
   remediationModelId,
   remediationFallbackModelIds,
+  routingMode,
   apiKey,
   store,
   mockChunkDelayMs,
@@ -199,6 +202,7 @@ export function PrimerDrawer({
     modelId,
     fallbackModelIds,
     fastDecisionModelId,
+    routingMode,
     apiKey,
     store,
     mockChunkDelayMs,
@@ -211,6 +215,7 @@ export function PrimerDrawer({
     providerId,
     modelId: remediationModelId ?? modelId,
     fallbackModelIds: remediationFallbackModelIds ?? fallbackModelIds,
+    routingMode,
     apiKey,
   });
 

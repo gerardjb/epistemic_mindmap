@@ -4,6 +4,7 @@ import { sampleFunctionSeries } from '../engine';
 import {
   NodePrimerSchema,
   type ChatMessage,
+  type ModelRoutingMode,
   type NodePrimer,
   type ProviderId,
   type SessionContext,
@@ -21,6 +22,7 @@ export type UsePrimerOptions = {
   modelId: string;
   fallbackModelIds?: readonly string[];
   fastDecisionModelId?: string;
+  routingMode?: ModelRoutingMode;
   apiKey: string | null;
   store?: AtlasPersistenceStore;
   mockChunkDelayMs?: number;
@@ -39,6 +41,7 @@ export function usePrimer({
   modelId,
   fallbackModelIds,
   fastDecisionModelId,
+  routingMode,
   apiKey,
   store,
   mockChunkDelayMs,
@@ -90,6 +93,7 @@ export function usePrimer({
         providerId,
         modelId,
         fallbackModelIds,
+        routingMode,
         apiKey,
         signal: controller.signal,
         mockChunkDelayMs,
@@ -129,7 +133,7 @@ export function usePrimer({
         setIsModelReasoning(false);
       }
     }
-  }, [apiKey, fallbackModelIds, graphId, mockChunkDelayMs, modelId, persistence, profileId, providerId]);
+  }, [apiKey, fallbackModelIds, graphId, mockChunkDelayMs, modelId, persistence, profileId, providerId, routingMode]);
 
   const askFollowUp = useCallback(
     async (rawRequest: string, requestedVisualType?: VisualBlockType) => {
@@ -168,6 +172,7 @@ export function usePrimer({
           modelId,
           fallbackModelIds,
           fastDecisionModelId,
+          routingMode,
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
@@ -231,6 +236,7 @@ export function usePrimer({
       persistence,
       profileId,
       providerId,
+      routingMode,
     ],
   );
 

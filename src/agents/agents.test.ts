@@ -19,6 +19,7 @@ import {
   buildScaffoldSystemPrompt,
   buildStreamingPrimerSystemPrompt,
   buildSystemPromptForMode,
+  classifyVisualIntentFast,
   consumeFullTextStream,
   createLanguageModel,
   createLinkedStreamAbort,
@@ -28,12 +29,14 @@ import {
   extractAndParseCartographerDiff,
   extractAndParseCartridgeDraft,
   extractAndParseRemediationPlan,
+  extractNormalizedUsage,
   fetchAvailableModels,
   generateBridgeNodes,
   generateKnowledgeCartridge,
   generateRemediationPlan,
   isRetryableModelFallbackError,
   materializeNaiveKnowledgeGraph,
+  registerAgentUsageListener,
   resolveModelForTask,
   resolveOpenRouterReferer,
   resolveTierModelsForProvider,
@@ -935,5 +938,40 @@ describe('Task-Based Model Router & Automatic Tier Fallback', () => {
       }),
     ).rejects.toThrow(MissingApiKeyError);
     expect(nonRetryAttempted).toEqual(['gemini-helium']);
+  });
+
+  it('normalizes AI SDK v7 usage counters (including reasoning tokens) and emits telemetry events via observer', async () => {
+    const normalized = extractNormalizedUsage({
+      inputTokens: 512,
+      inputTokenDetails: { noCacheTokens: 400, cacheReadTokens: 112, cacheWriteTokens: 0 },
+      outputTokens: 320,
+      outputTokenDetails: { textTokens: 180, reasoningTokens: 140 },
+      totalTokens: undefined,
+    });
+    expect(normalized).toEqual({
+      inputTokens: 512,
+      cachedInputTokens: 112,
+      outputTokens: 320,
+      textOutputTokens: 180,
+      reasoningTokens: 140,
+      totalTokens: 832,
+    });
+
+    const seenRoles: string[] = [];
+    const unsubscribe = registerAgentUsageListener((evt) => {
+      seenRoles.push(`${evt.taskRole}:${evt.source}`);
+    });
+
+    try {
+      const visual = await classifyVisualIntentFast({
+        userRequest: 'Where did the Silk Road caravans travel across Eurasia?',
+        providerId: 'mock',
+        telemetrySource: 'benchmark',
+      });
+      expect(visual).toBe('map');
+      expect(seenRoles).toContain('fast_decision:benchmark');
+    } finally {
+      unsubscribe();
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MissingApiKeyError, generateRemediationPlan } from '../agents';
 import type {
+  ModelRoutingMode,
   ProviderId,
   ReasoningQuality,
   RemediationOrigin,
@@ -15,6 +16,7 @@ export type UseRemediationOptions = {
   providerId: ProviderId;
   modelId: string;
   fallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
   apiKey?: string | null;
 };
 
@@ -32,6 +34,7 @@ export function useRemediation({
   providerId,
   modelId,
   fallbackModelIds,
+  routingMode,
   apiKey,
 }: UseRemediationOptions) {
   const [plan, setPlan] = useState<RemediationPlan | null>(null);
@@ -93,6 +96,7 @@ export function useRemediation({
           providerId,
           modelId,
           fallbackModelIds,
+          routingMode,
           apiKey,
           signal: controller.signal,
         });
@@ -122,7 +126,7 @@ export function useRemediation({
         }
       }
     },
-    [apiKey, existingNodeIds, fallbackModelIds, modelId, origin, providerId, sessionContext],
+    [apiKey, existingNodeIds, fallbackModelIds, modelId, origin, providerId, routingMode, sessionContext],
   );
 
   return {

@@ -1169,6 +1169,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       providerId: ProviderId;
       modelId?: string;
       fallbackModelIds?: readonly string[];
+      routingMode?: 'auto' | 'manual';
       apiKey?: string | null;
     }): Promise<(AddBridgePathResult & { stepNodes: KnowledgeNode[] }) | null> => {
       const currentGraph = activeGraphRef.current;
@@ -1207,6 +1208,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           providerId: params.providerId,
           modelId: params.modelId,
           fallbackModelIds: params.fallbackModelIds,
+          routingMode: params.routingMode,
           apiKey: params.apiKey,
         });
 
@@ -1412,6 +1414,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       providerId: ProviderId;
       modelId?: string;
       fallbackModelIds?: readonly string[];
+      routingMode?: 'auto' | 'manual';
       apiKey?: string | null;
       signal?: AbortSignal;
       linkToParent?: {
@@ -1433,6 +1436,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           providerId: params.providerId,
           modelId: params.modelId,
           fallbackModelIds: params.fallbackModelIds,
+          routingMode: params.routingMode,
           apiKey: params.apiKey,
           signal: params.signal,
         });

@@ -4,8 +4,11 @@ import {
   SessionContextSchema,
   type CartographerDiff,
   type ChatMessage,
+  type LlmUsageEvent,
+  type ModelRoutingMode,
   type ProviderId,
   type SessionContext,
+  type TelemetrySource,
 } from '../schema';
 import { evaluateMockTranscript } from './mockAgent';
 import {
@@ -14,7 +17,8 @@ import {
   windowChatHistory,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
-import { isRetryableModelFallbackError, withModelFallback } from './router';
+import { TASK_ROLE_TO_TIER, isRetryableModelFallbackError, withModelFallback } from './router';
+import { emitAgentUsage, estimateMockTokens, extractNormalizedUsage, nowMs } from './telemetry';
 
 export function buildCartographerSystemPrompt(
   context: SessionContext,
@@ -176,6 +180,9 @@ export type EvaluateSessionTranscriptOptions = {
   providerId: ProviderId;
   modelId?: string;
   fallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
+  telemetrySource?: TelemetrySource;
+  onUsage?: (event: LlmUsageEvent) => void;
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -210,14 +217,42 @@ export async function evaluateSessionTranscript({
   providerId,
   modelId,
   fallbackModelIds,
+  routingMode,
+  telemetrySource = 'live',
+  onUsage,
   apiKey,
   signal,
   maxRetries = 2,
 }: EvaluateSessionTranscriptOptions): Promise<CartographerDiff> {
   const validatedContext = SessionContextSchema.parse(context);
+  const resolvedRoutingMode: ModelRoutingMode =
+    routingMode ?? (fallbackModelIds && fallbackModelIds.length > 0 ? 'auto' : 'manual');
 
   if (providerId === 'mock') {
-    return evaluateMockTranscript(validatedContext, messages, existingNodeIds);
+    const startedAt = nowMs();
+    const diff = evaluateMockTranscript(validatedContext, messages, existingNodeIds);
+    const inputTokens =
+      estimateMockTokens(buildCartographerSystemPrompt(validatedContext, existingNodeIds)) +
+      estimateMockTokens(formatTranscriptForCartographer(messages));
+    const outputTokens = estimateMockTokens(JSON.stringify(diff));
+    emitAgentUsage({
+      providerId: 'mock',
+      modelId,
+      taskRole: 'structured_eval',
+      tier: TASK_ROLE_TO_TIER.structured_eval,
+      routingMode: routingMode ?? 'auto',
+      source: telemetrySource,
+      usage: {
+        inputTokens,
+        outputTokens,
+        textOutputTokens: outputTokens,
+        totalTokens: inputTokens + outputTokens,
+      },
+      latencyMs: Math.max(1, nowMs() - startedAt),
+      ok: true,
+      onUsage,
+    });
+    return diff;
   }
 
   const system = buildCartographerSystemPrompt(validatedContext, existingNodeIds);
@@ -229,6 +264,8 @@ export async function evaluateSessionTranscript({
     fallbackModelIds,
     signal,
     run: async (activeModelId) => {
+      const startedAt = nowMs();
+      const fallbackUsed = Boolean(activeModelId && modelId && activeModelId !== modelId);
       const model = createLanguageModel({
         providerId,
         modelId: activeModelId,
@@ -259,10 +296,24 @@ export async function evaluateSessionTranscript({
               ...(providerOptions ? { providerOptions } : {}),
             });
 
-            return CartographerDiffSchema.parse({
+            const parsed = CartographerDiffSchema.parse({
               ...result.output,
               targetNodeId: validatedContext.targetNode.id,
             });
+            emitAgentUsage({
+              providerId,
+              modelId: activeModelId,
+              taskRole: 'structured_eval',
+              tier: TASK_ROLE_TO_TIER.structured_eval,
+              routingMode: resolvedRoutingMode,
+              source: telemetrySource,
+              usage: extractNormalizedUsage(result.usage),
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: true,
+              onUsage,
+            });
+            return parsed;
           }
 
           const fallbackResult = await generateText({
@@ -275,13 +326,43 @@ export async function evaluateSessionTranscript({
             ...(providerOptions ? { providerOptions } : {}),
           });
 
-          return extractAndParseCartographerDiff(fallbackResult.text, validatedContext.targetNode.id);
+          const parsed = extractAndParseCartographerDiff(
+            fallbackResult.text,
+            validatedContext.targetNode.id,
+          );
+          emitAgentUsage({
+            providerId,
+            modelId: activeModelId,
+            taskRole: 'structured_eval',
+            tier: TASK_ROLE_TO_TIER.structured_eval,
+            routingMode: resolvedRoutingMode,
+            source: telemetrySource,
+            usage: extractNormalizedUsage(fallbackResult.usage),
+            latencyMs: nowMs() - startedAt,
+            fallbackUsed,
+            ok: true,
+            onUsage,
+          });
+          return parsed;
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') {
             throw error;
           }
           // Let `withModelFallback` immediately step down to the next tier on 429/404/503
           if (isRetryableModelFallbackError(error)) {
+            emitAgentUsage({
+              providerId,
+              modelId: activeModelId,
+              taskRole: 'structured_eval',
+              tier: TASK_ROLE_TO_TIER.structured_eval,
+              routingMode: resolvedRoutingMode,
+              source: telemetrySource,
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: false,
+              errorLabel: error instanceof Error ? error.message : String(error),
+              onUsage,
+            });
             throw error;
           }
           lastError = error;
@@ -289,6 +370,19 @@ export async function evaluateSessionTranscript({
         }
       }
 
+      emitAgentUsage({
+        providerId,
+        modelId: activeModelId,
+        taskRole: 'structured_eval',
+        tier: TASK_ROLE_TO_TIER.structured_eval,
+        routingMode: resolvedRoutingMode,
+        source: telemetrySource,
+        latencyMs: nowMs() - startedAt,
+        fallbackUsed,
+        ok: false,
+        errorLabel: lastError instanceof Error ? lastError.message : String(lastError),
+        onUsage,
+      });
       throw new CartographerValidationError(totalAttempts, lastError);
     },
   });

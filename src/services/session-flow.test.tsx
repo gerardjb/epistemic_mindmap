@@ -6,8 +6,9 @@ import { CreateSpaceModal } from '../components/CreateSpaceModal';
 import { ExploreTopicBar, type DistalTopicNudge } from '../components/ExploreTopicBar';
 import { PrimerDrawer } from '../components/PrimerDrawer';
 import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
-import type { AudienceLevel, RemediationSpaceSuggestion } from '../schema';
+import { BenchmarkComparisonSchema, type AudienceLevel, type RemediationSpaceSuggestion } from '../schema';
 import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
+import { pickDefaultBaselineModel, runRoutingBenchmark } from './benchmark';
 import type { EmbedderClient } from './embedderClient';
 import { useAtlasState } from './useAtlasState';
 
@@ -1184,5 +1185,30 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.spaceLinks).toHaveLength(1);
     expect(latestAtlas.spaceLinks[0]?.profileId).toBe(restoredProfile.profileId);
     expect(latestAtlas.crossSpaceAnchorsEnabled).toBe(false);
+  });
+
+  it('runs the 3-task A/B routing benchmark end-to-end in Mock mode and selects gemini-3.8-flash as Google baseline', async () => {
+    expect(
+      pickDefaultBaselineModel(
+        'google',
+        ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-4-hydrogen'],
+        'gemini-2.5-flash',
+      ),
+    ).toBe('gemini-3.8-flash');
+
+    const progressUpdates: number[] = [];
+    const report = await runRoutingBenchmark({
+      providerId: 'mock',
+      baselineModelId: 'epistemic-mock-v1',
+      onProgress: (p) => progressUpdates.push(p.completed),
+    });
+
+    expect(() => BenchmarkComparisonSchema.parse(report)).not.toThrow();
+    expect(report.autoArm.tasks).toHaveLength(3);
+    expect(report.baselineArm.tasks).toHaveLength(3);
+    expect(report.autoArm.allSucceeded).toBe(true);
+    expect(report.baselineArm.allSucceeded).toBe(true);
+    expect(report.autoArm.totalTokens).toBeGreaterThan(0);
+    expect(progressUpdates[progressUpdates.length - 1]).toBe(6);
   });
 });

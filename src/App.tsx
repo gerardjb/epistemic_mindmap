@@ -35,6 +35,7 @@ import { buildDiagnosticSnapshot } from './services/diagnostics';
 import { applyTheme, getInitialTheme, nextTheme, type Theme } from './services/theme';
 import { useAtlasState } from './services/useAtlasState';
 import { useProviderSettings } from './services/useProviderSettings';
+import { useUsageTelemetry } from './services/useUsageTelemetry';
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
@@ -140,6 +141,13 @@ export function App() {
     getApiKey,
     refreshAvailableModels,
   } = useProviderSettings();
+
+  const {
+    providerEvents: telemetryEvents,
+    routingSummary: telemetryRoutingSummary,
+    modelBreakdown: telemetryModelBreakdown,
+    clearTelemetry,
+  } = useUsageTelemetry(activeProvider);
 
   useEffect(() => {
     applyTheme(theme);
@@ -683,6 +691,7 @@ export function App() {
                   providerId: activeProvider,
                   modelId: bridgeRoute.modelId,
                   fallbackModelIds: bridgeRoute.fallbackModelIds,
+                  routingMode,
                   apiKey: getApiKey(activeProvider),
                 });
                 return result ? result.stepNodes : null;
@@ -707,6 +716,7 @@ export function App() {
             fastDecisionModelId={fastDecisionRoute.isAuto ? fastDecisionRoute.modelId : undefined}
             remediationModelId={evalRoute.modelId}
             remediationFallbackModelIds={evalRoute.fallbackModelIds}
+            routingMode={routingMode}
             apiKey={getApiKey(activeProvider)}
             onAddPrerequisiteNodes={addProposedCandidatesToGraph}
             onAddPrerequisiteChain={addPrerequisiteChainToActiveGraph}
@@ -727,6 +737,7 @@ export function App() {
             fallbackModelIds={tutorRoute.fallbackModelIds}
             evalModelId={evalRoute.modelId}
             evalFallbackModelIds={evalRoute.fallbackModelIds}
+            routingMode={routingMode}
             apiKey={getApiKey(activeProvider)}
             onCommitEvaluation={applySessionEvaluation}
             onAddCandidates={addProposedCandidatesToGraph}
@@ -767,6 +778,7 @@ export function App() {
             providerId: activeProvider,
             modelId: curriculumRoute.modelId,
             fallbackModelIds: curriculumRoute.fallbackModelIds,
+            routingMode,
             apiKey: getApiKey(activeProvider),
             signal,
             ...(createSpaceParentLink ? { linkToParent: createSpaceParentLink } : {}),
@@ -792,6 +804,10 @@ export function App() {
         discoveredModels={discoveredModels}
         isLoadingModels={isLoadingModels}
         modelDiscoveryError={modelDiscoveryError}
+        telemetryRoutingSummary={telemetryRoutingSummary}
+        telemetryModelBreakdown={telemetryModelBreakdown}
+        telemetryTotalCalls={telemetryEvents.length}
+        onClearTelemetry={clearTelemetry}
         getApiKey={getApiKey}
         onSelectProvider={setActiveProvider}
         onChangeRoutingMode={setRoutingMode}

@@ -12,7 +12,10 @@ import {
   type KnowledgeEdge,
   type KnowledgeGraph,
   type KnowledgeNode,
+  type LlmUsageEvent,
+  type ModelRoutingMode,
   type ProviderId,
+  type TelemetrySource,
 } from '../schema';
 import {
   AUDIENCE_REGISTER_GUIDANCE,
@@ -20,7 +23,8 @@ import {
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
-import { isRetryableModelFallbackError, withModelFallback } from './router';
+import { TASK_ROLE_TO_TIER, isRetryableModelFallbackError, withModelFallback } from './router';
+import { emitAgentUsage, extractNormalizedUsage, nowMs } from './telemetry';
 
 export type GenerateKnowledgeCartridgeOptions = {
   topic: string;
@@ -30,6 +34,9 @@ export type GenerateKnowledgeCartridgeOptions = {
   providerId: ProviderId;
   modelId?: string;
   fallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
+  telemetrySource?: TelemetrySource;
+  onUsage?: (event: LlmUsageEvent) => void;
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -488,6 +495,9 @@ export async function generateKnowledgeCartridge(
   }
 
   const liveProviderId = options.providerId;
+  const resolvedRoutingMode: ModelRoutingMode =
+    options.routingMode ??
+    (options.fallbackModelIds && options.fallbackModelIds.length > 0 ? 'auto' : 'manual');
   const system = buildCartridgeSystemPrompt(request);
   const totalAttempts = Math.max(1, (options.maxRetries ?? 2) + 1);
 
@@ -496,6 +506,8 @@ export async function generateKnowledgeCartridge(
     fallbackModelIds: options.fallbackModelIds,
     signal: options.signal,
     run: async (activeModelId) => {
+      const startedAt = nowMs();
+      const fallbackUsed = Boolean(activeModelId && options.modelId && activeModelId !== options.modelId);
       const model = createLanguageModel({
         providerId: liveProviderId,
         modelId: activeModelId,
@@ -527,11 +539,25 @@ export async function generateKnowledgeCartridge(
               ...(providerOptions ? { providerOptions } : {}),
             });
 
-            return materializeNaiveKnowledgeGraph(
+            const graph = materializeNaiveKnowledgeGraph(
               result.output,
               request.audienceLevel,
               request.topic,
             );
+            emitAgentUsage({
+              providerId: liveProviderId,
+              modelId: activeModelId,
+              taskRole: 'curriculum_design',
+              tier: TASK_ROLE_TO_TIER.curriculum_design,
+              routingMode: resolvedRoutingMode,
+              source: options.telemetrySource ?? 'live',
+              usage: extractNormalizedUsage(result.usage),
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: true,
+              onUsage: options.onUsage,
+            });
+            return graph;
           }
 
           const fallback = await generateText({
@@ -545,12 +571,39 @@ export async function generateKnowledgeCartridge(
           });
 
           const draft = extractAndParseCartridgeDraft(fallback.text);
-          return materializeNaiveKnowledgeGraph(draft, request.audienceLevel, request.topic);
+          const graph = materializeNaiveKnowledgeGraph(draft, request.audienceLevel, request.topic);
+          emitAgentUsage({
+            providerId: liveProviderId,
+            modelId: activeModelId,
+            taskRole: 'curriculum_design',
+            tier: TASK_ROLE_TO_TIER.curriculum_design,
+            routingMode: resolvedRoutingMode,
+            source: options.telemetrySource ?? 'live',
+            usage: extractNormalizedUsage(fallback.usage),
+            latencyMs: nowMs() - startedAt,
+            fallbackUsed,
+            ok: true,
+            onUsage: options.onUsage,
+          });
+          return graph;
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') {
             throw error;
           }
           if (isRetryableModelFallbackError(error)) {
+            emitAgentUsage({
+              providerId: liveProviderId,
+              modelId: activeModelId,
+              taskRole: 'curriculum_design',
+              tier: TASK_ROLE_TO_TIER.curriculum_design,
+              routingMode: resolvedRoutingMode,
+              source: options.telemetrySource ?? 'live',
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: false,
+              errorLabel: error instanceof Error ? error.message : String(error),
+              onUsage: options.onUsage,
+            });
             throw error;
           }
           lastError = error;
@@ -558,6 +611,19 @@ export async function generateKnowledgeCartridge(
         }
       }
 
+      emitAgentUsage({
+        providerId: liveProviderId,
+        modelId: activeModelId,
+        taskRole: 'curriculum_design',
+        tier: TASK_ROLE_TO_TIER.curriculum_design,
+        routingMode: resolvedRoutingMode,
+        source: options.telemetrySource ?? 'live',
+        latencyMs: nowMs() - startedAt,
+        fallbackUsed,
+        ok: false,
+        errorLabel: lastError instanceof Error ? lastError.message : String(lastError),
+        onUsage: options.onUsage,
+      });
       throw new Error(
         `Failed to generate knowledge space after ${totalAttempts} attempt(s): ${
           lastError instanceof Error ? lastError.message : String(lastError)

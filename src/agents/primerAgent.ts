@@ -3,9 +3,12 @@ import {
   NodePrimerSchema,
   SessionContextSchema,
   type ChatMessage,
+  type LlmUsageEvent,
+  type ModelRoutingMode,
   type NodePrimer,
   type ProviderId,
   type SessionContext,
+  type TelemetrySource,
   type VisualBlockType,
 } from '../schema';
 import { streamMockText } from './mockAgent';
@@ -18,18 +21,22 @@ import {
   windowChatHistory,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
-import { classifyVisualIntentFast, withModelFallback } from './router';
+import { TASK_ROLE_TO_TIER, classifyVisualIntentFast, withModelFallback } from './router';
 import {
   DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
   consumeFullTextStream,
   createLinkedStreamAbort,
 } from './streamHelpers';
+import { emitAgentUsage, extractNormalizedUsage, nowMs } from './telemetry';
 
 export type StreamNodePrimerOptions = {
   context: SessionContext;
   providerId: ProviderId;
   modelId?: string;
   fallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
+  telemetrySource?: TelemetrySource;
+  onUsage?: (event: LlmUsageEvent) => void;
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
@@ -448,6 +455,9 @@ export async function streamNodePrimer({
   providerId,
   modelId,
   fallbackModelIds,
+  routingMode,
+  telemetrySource = 'live',
+  onUsage,
   apiKey,
   signal,
   onToken,
@@ -457,6 +467,8 @@ export async function streamNodePrimer({
 }: StreamNodePrimerOptions): Promise<NodePrimer> {
   const validatedContext = SessionContextSchema.parse(context);
   const generatedAt = new Date().toISOString();
+  const resolvedRoutingMode: ModelRoutingMode =
+    routingMode ?? (fallbackModelIds && fallbackModelIds.length > 0 ? 'auto' : 'manual');
 
   if (providerId === 'mock') {
     const mock = buildMockPrimerMarkdown(validatedContext);
@@ -484,40 +496,82 @@ export async function streamNodePrimer({
     signal,
     canFallback: () => !emittedAnyVisibleToken,
     run: async (activeModelId) => {
-      const model = createLanguageModel({
-        providerId,
-        modelId: activeModelId,
-        apiKey,
-      });
+      const startedAt = nowMs();
+      let firstTokenAt: number | null = null;
+      const fallbackUsed = Boolean(activeModelId && modelId && activeModelId !== modelId);
 
-      const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-      const providerOptions = buildProviderOptions(providerId, activeModelId);
-      const result = streamText({
-        model,
-        system,
-        prompt: `Write the concise anchored expository primer for "${validatedContext.targetNode.label}" now.`,
-        abortSignal: linkedAbort.signal,
-        temperature: 0.45,
-        maxOutputTokens: 4096,
-        maxRetries: 1,
-        ...(providerOptions ? { providerOptions } : {}),
-      });
+      try {
+        const model = createLanguageModel({
+          providerId,
+          modelId: activeModelId,
+          apiKey,
+        });
 
-      const fullText = await consumeFullTextStream(result.fullStream, {
-        linkedAbort,
-        inactivityTimeoutMs,
-        onToken: (chunk) => {
-          emittedAnyVisibleToken = true;
-          onToken?.(chunk);
-        },
-        onReasoningDelta,
-      });
+        const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+        const providerOptions = buildProviderOptions(providerId, activeModelId);
+        const result = streamText({
+          model,
+          system,
+          prompt: `Write the concise anchored expository primer for "${validatedContext.targetNode.label}" now.`,
+          abortSignal: linkedAbort.signal,
+          temperature: 0.45,
+          maxOutputTokens: 4096,
+          maxRetries: 1,
+          ...(providerOptions ? { providerOptions } : {}),
+        });
 
-      const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      if (!cleaned) {
-        throw new Error('Model returned an empty primer response.');
+        const fullText = await consumeFullTextStream(result.fullStream, {
+          linkedAbort,
+          inactivityTimeoutMs,
+          onToken: (chunk) => {
+            if (firstTokenAt === null) firstTokenAt = nowMs();
+            emittedAnyVisibleToken = true;
+            onToken?.(chunk);
+          },
+          onReasoningDelta,
+        });
+
+        const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+        if (!cleaned) {
+          throw new Error('Model returned an empty primer response.');
+        }
+
+        const rawUsage = await Promise.resolve(result.usage).catch(() => undefined);
+        emitAgentUsage({
+          providerId,
+          modelId: activeModelId,
+          taskRole: 'primer_exposition',
+          tier: TASK_ROLE_TO_TIER.primer_exposition,
+          routingMode: resolvedRoutingMode,
+          source: telemetrySource,
+          usage: extractNormalizedUsage(rawUsage),
+          latencyMs: nowMs() - startedAt,
+          ttftMs: firstTokenAt !== null ? firstTokenAt - startedAt : undefined,
+          fallbackUsed,
+          ok: true,
+          onUsage,
+        });
+
+        return cleaned;
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError')) {
+          emitAgentUsage({
+            providerId,
+            modelId: activeModelId,
+            taskRole: 'primer_exposition',
+            tier: TASK_ROLE_TO_TIER.primer_exposition,
+            routingMode: resolvedRoutingMode,
+            source: telemetrySource,
+            latencyMs: nowMs() - startedAt,
+            ttftMs: firstTokenAt !== null ? firstTokenAt - startedAt : undefined,
+            fallbackUsed,
+            ok: false,
+            errorLabel: error instanceof Error ? error.message : String(error),
+            onUsage,
+          });
+        }
+        throw error;
       }
-      return cleaned;
     },
   });
 
@@ -818,6 +872,9 @@ export type StreamPrimerFollowUpOptions = {
   modelId?: string;
   fallbackModelIds?: readonly string[];
   fastDecisionModelId?: string;
+  routingMode?: ModelRoutingMode;
+  telemetrySource?: TelemetrySource;
+  onUsage?: (event: LlmUsageEvent) => void;
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
@@ -840,6 +897,9 @@ export async function streamPrimerFollowUp({
   modelId,
   fallbackModelIds,
   fastDecisionModelId,
+  routingMode,
+  telemetrySource = 'live',
+  onUsage,
   apiKey,
   signal,
   onToken,
@@ -849,6 +909,8 @@ export async function streamPrimerFollowUp({
 }: StreamPrimerFollowUpOptions): Promise<string> {
   const validatedContext = SessionContextSchema.parse(context);
   let resolvedVisual = requestedVisualType ?? detectRequestedVisualType(userRequest);
+  const resolvedRoutingMode: ModelRoutingMode =
+    routingMode ?? (fallbackModelIds && fallbackModelIds.length > 0 ? 'auto' : 'manual');
 
   if (providerId === 'mock') {
     const reply = buildMockPrimerFollowUp(validatedContext, userRequest, resolvedVisual);
@@ -859,13 +921,15 @@ export async function streamPrimerFollowUp({
     });
   }
 
-  // On Google Auto routing, let the ultra-lightweight `fast_decision` model (`gemini-decision-2`)
+  // On Google Auto routing, let the ultra-lightweight `fast_decision` model (`gemini-decision-2` / `flash-lite`)
   // catch implicit visual requests when explicit keywords didn't match regex.
   if (!resolvedVisual && fastDecisionModelId && providerId === 'google') {
     resolvedVisual = await classifyVisualIntentFast({
       userRequest,
       providerId,
       modelId: fastDecisionModelId,
+      routingMode: resolvedRoutingMode,
+      telemetrySource,
       apiKey,
       signal,
     });
@@ -895,41 +959,82 @@ export async function streamPrimerFollowUp({
     signal,
     canFallback: () => !emittedAnyVisibleToken,
     run: async (activeModelId) => {
-      const model = createLanguageModel({
-        providerId,
-        modelId: activeModelId,
-        apiKey,
-      });
+      const startedAt = nowMs();
+      let firstTokenAt: number | null = null;
+      const fallbackUsed = Boolean(activeModelId && modelId && activeModelId !== modelId);
 
-      const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-      const providerOptions = buildProviderOptions(providerId, activeModelId);
-      const result = streamText({
-        model,
-        system,
-        messages: modelMessages,
-        abortSignal: linkedAbort.signal,
-        temperature: 0.45,
-        maxOutputTokens: 4096,
-        maxRetries: 1,
-        ...(providerOptions ? { providerOptions } : {}),
-      });
+      try {
+        const model = createLanguageModel({
+          providerId,
+          modelId: activeModelId,
+          apiKey,
+        });
 
-      const fullText = await consumeFullTextStream(result.fullStream, {
-        linkedAbort,
-        inactivityTimeoutMs,
-        onToken: (chunk) => {
-          emittedAnyVisibleToken = true;
-          onToken?.(chunk);
-        },
-        onReasoningDelta,
-      });
+        const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+        const providerOptions = buildProviderOptions(providerId, activeModelId);
+        const result = streamText({
+          model,
+          system,
+          messages: modelMessages,
+          abortSignal: linkedAbort.signal,
+          temperature: 0.45,
+          maxOutputTokens: 4096,
+          maxRetries: 1,
+          ...(providerOptions ? { providerOptions } : {}),
+        });
 
-      const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      if (!cleaned) {
-        throw new Error('Model returned an empty follow-up response.');
+        const fullText = await consumeFullTextStream(result.fullStream, {
+          linkedAbort,
+          inactivityTimeoutMs,
+          onToken: (chunk) => {
+            if (firstTokenAt === null) firstTokenAt = nowMs();
+            emittedAnyVisibleToken = true;
+            onToken?.(chunk);
+          },
+          onReasoningDelta,
+        });
+
+        const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+        if (!cleaned) {
+          throw new Error('Model returned an empty follow-up response.');
+        }
+
+        const rawUsage = await Promise.resolve(result.usage).catch(() => undefined);
+        emitAgentUsage({
+          providerId,
+          modelId: activeModelId,
+          taskRole: 'primer_exposition',
+          tier: TASK_ROLE_TO_TIER.primer_exposition,
+          routingMode: resolvedRoutingMode,
+          source: telemetrySource,
+          usage: extractNormalizedUsage(rawUsage),
+          latencyMs: nowMs() - startedAt,
+          ttftMs: firstTokenAt !== null ? firstTokenAt - startedAt : undefined,
+          fallbackUsed,
+          ok: true,
+          onUsage,
+        });
+
+        return cleaned;
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError')) {
+          emitAgentUsage({
+            providerId,
+            modelId: activeModelId,
+            taskRole: 'primer_exposition',
+            tier: TASK_ROLE_TO_TIER.primer_exposition,
+            routingMode: resolvedRoutingMode,
+            source: telemetrySource,
+            latencyMs: nowMs() - startedAt,
+            ttftMs: firstTokenAt !== null ? firstTokenAt - startedAt : undefined,
+            fallbackUsed,
+            ok: false,
+            errorLabel: error instanceof Error ? error.message : String(error),
+            onUsage,
+          });
+        }
+        throw error;
       }
-
-      return cleaned;
     },
   });
 }

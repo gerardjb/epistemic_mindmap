@@ -2,12 +2,15 @@ import { generateText } from 'ai';
 import {
   DEFAULT_PROVIDER_MODELS,
   type AgentTaskRole,
+  type LlmUsageEvent,
   type ModelRoutingMode,
   type ModelTier,
   type ProviderId,
+  type TelemetrySource,
   type VisualBlockType,
 } from '../schema';
 import { createLanguageModel } from './provider';
+import { emitAgentUsage, estimateMockTokens, extractNormalizedUsage, nowMs } from './telemetry';
 
 export type TierModelMap = Record<ModelTier, string>;
 
@@ -339,26 +342,61 @@ export async function classifyVisualIntentFast(params: {
   userRequest: string;
   providerId: ProviderId;
   modelId?: string;
+  routingMode?: ModelRoutingMode;
+  telemetrySource?: TelemetrySource;
+  onUsage?: (event: LlmUsageEvent) => void;
   apiKey?: string | null;
   signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<VisualBlockType | undefined> {
-  if (params.providerId !== 'google' || !params.apiKey?.trim()) {
-    return undefined;
-  }
-
   const trimmed = params.userRequest.trim();
   if (trimmed.length < 6) return undefined;
 
+  if (params.providerId === 'mock') {
+    const startedAt = nowMs();
+    const lower = trimmed.toLowerCase();
+    const inferred: VisualBlockType | undefined =
+      /\b(where|travel|trade|empire|corridor|city|cities|region)\b/.test(lower)
+        ? 'map'
+        : /\b(curve|slope|function|equation|sensitivity)\b/.test(lower)
+          ? 'plot'
+          : /\b(era|century|sequence|chronolog|evolution)\b/.test(lower)
+            ? 'timeline'
+            : /\b(pipeline|steps|flow|architecture)\b/.test(lower)
+              ? 'diagram'
+              : undefined;
+    const inputTokens = estimateMockTokens(trimmed) + 32;
+    const outputTokens = 2;
+    emitAgentUsage({
+      providerId: 'mock',
+      modelId: params.modelId ?? DEFAULT_PROVIDER_MODELS.mock,
+      taskRole: 'fast_decision',
+      tier: TASK_ROLE_TO_TIER.fast_decision,
+      routingMode: params.routingMode ?? 'auto',
+      source: params.telemetrySource ?? 'live',
+      usage: { inputTokens, outputTokens, textOutputTokens: outputTokens, totalTokens: inputTokens + outputTokens },
+      latencyMs: Math.max(1, nowMs() - startedAt),
+      ok: true,
+      onUsage: params.onUsage,
+    });
+    return inferred;
+  }
+
+  if (!params.apiKey?.trim()) {
+    return undefined;
+  }
+
+  const startedAt = nowMs();
+  const activeModelId = params.modelId || STATIC_TIER_DEFAULTS[params.providerId].lite;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 4000);
+  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 6000);
   const onParentAbort = () => controller.abort();
   params.signal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
     const model = createLanguageModel({
-      providerId: 'google',
-      modelId: params.modelId || STATIC_TIER_DEFAULTS.google.lite,
+      providerId: params.providerId,
+      modelId: activeModelId,
       apiKey: params.apiKey,
     });
 
@@ -368,8 +406,21 @@ export async function classifyVisualIntentFast(params: {
         'Classify whether the learner request asks for or strongly benefits from one visual block. Reply with ONLY one lowercase word from: map, plot, diagram, timeline, none.',
       prompt: trimmed.slice(0, 240),
       temperature: 0,
-      maxOutputTokens: 12,
+      maxOutputTokens: 24,
       abortSignal: controller.signal,
+    });
+
+    emitAgentUsage({
+      providerId: params.providerId,
+      modelId: activeModelId,
+      taskRole: 'fast_decision',
+      tier: TASK_ROLE_TO_TIER.fast_decision,
+      routingMode: params.routingMode ?? 'auto',
+      source: params.telemetrySource ?? 'live',
+      usage: extractNormalizedUsage(result.usage),
+      latencyMs: nowMs() - startedAt,
+      ok: true,
+      onUsage: params.onUsage,
     });
 
     const token = result.text.trim().toLowerCase().replace(/[^a-z]/g, '');
@@ -377,7 +428,19 @@ export async function classifyVisualIntentFast(params: {
       return token as VisualBlockType;
     }
     return undefined;
-  } catch {
+  } catch (error) {
+    emitAgentUsage({
+      providerId: params.providerId,
+      modelId: activeModelId,
+      taskRole: 'fast_decision',
+      tier: TASK_ROLE_TO_TIER.fast_decision,
+      routingMode: params.routingMode ?? 'auto',
+      source: params.telemetrySource ?? 'live',
+      latencyMs: nowMs() - startedAt,
+      ok: false,
+      errorLabel: error instanceof Error ? error.message : String(error),
+      onUsage: params.onUsage,
+    });
     return undefined;
   } finally {
     clearTimeout(timeout);

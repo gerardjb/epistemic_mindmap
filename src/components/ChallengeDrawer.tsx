@@ -22,6 +22,7 @@ import type {
   CandidateNode,
   CartographerDiff,
   ChatMessage,
+  ModelRoutingMode,
   ProviderId,
   RemediationSpaceSuggestion,
   SessionContext,
@@ -74,6 +75,7 @@ export type ChallengeDrawerProps = {
   fallbackModelIds?: readonly string[];
   evalModelId?: string;
   evalFallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
   apiKey: string | null;
   mockChunkDelayMs?: number;
   onCommitEvaluation: (params: {
@@ -124,6 +126,7 @@ export function ChallengeDrawer({
   fallbackModelIds,
   evalModelId,
   evalFallbackModelIds,
+  routingMode,
   apiKey,
   mockChunkDelayMs,
   onCommitEvaluation,
@@ -175,6 +178,7 @@ export function ChallengeDrawer({
     fallbackModelIds,
     evalModelId,
     evalFallbackModelIds,
+    routingMode,
     apiKey,
     mockChunkDelayMs,
     onCommitEvaluation,
@@ -187,6 +191,7 @@ export function ChallengeDrawer({
     providerId,
     modelId: evalModelId ?? modelId,
     fallbackModelIds: evalFallbackModelIds ?? fallbackModelIds,
+    routingMode,
     apiKey,
   });
 

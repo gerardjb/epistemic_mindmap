@@ -4,11 +4,14 @@ import {
   RemediationPlanSchema,
   type AudienceLevel,
   type CandidateNode,
+  type LlmUsageEvent,
+  type ModelRoutingMode,
   type ProviderId,
   type ReasoningQuality,
   type RemediationOrigin,
   type RemediationPlan,
   type SessionContext,
+  type TelemetrySource,
 } from '../schema';
 import {
   AUDIENCE_REGISTER_GUIDANCE,
@@ -16,7 +19,8 @@ import {
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
-import { isRetryableModelFallbackError, withModelFallback } from './router';
+import { TASK_ROLE_TO_TIER, isRetryableModelFallbackError, withModelFallback } from './router';
+import { emitAgentUsage, extractNormalizedUsage, nowMs } from './telemetry';
 
 export type GenerateRemediationPlanOptions = {
   context: SessionContext;
@@ -33,6 +37,9 @@ export type GenerateRemediationPlanOptions = {
   providerId: ProviderId;
   modelId?: string;
   fallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
+  telemetrySource?: TelemetrySource;
+  onUsage?: (event: LlmUsageEvent) => void;
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -401,6 +408,9 @@ export async function generateRemediationPlan(
   }
 
   const liveProviderId = options.providerId;
+  const resolvedRoutingMode: ModelRoutingMode =
+    options.routingMode ??
+    (options.fallbackModelIds && options.fallbackModelIds.length > 0 ? 'auto' : 'manual');
   const systemPrompt = buildRemediationSystemPrompt(options);
   const maxRetries = options.maxRetries ?? 2;
 
@@ -409,6 +419,8 @@ export async function generateRemediationPlan(
     fallbackModelIds: options.fallbackModelIds,
     signal: options.signal,
     run: async (activeModelId) => {
+      const startedAt = nowMs();
+      const fallbackUsed = Boolean(activeModelId && options.modelId && activeModelId !== options.modelId);
       const model = createLanguageModel({
         providerId: liveProviderId,
         modelId: activeModelId,
@@ -445,12 +457,26 @@ export async function generateRemediationPlan(
               throw new Error('Model returned no valid prerequisite nodes.');
             }
 
-            return RemediationPlanSchema.parse({
+            const plan = RemediationPlanSchema.parse({
               ...result.output,
               targetNodeId: options.context.targetNode.id,
               origin: options.origin,
               prerequisiteNodes: normalizedPrereqs,
             });
+            emitAgentUsage({
+              providerId: liveProviderId,
+              modelId: activeModelId,
+              taskRole: 'curriculum_design',
+              tier: TASK_ROLE_TO_TIER.curriculum_design,
+              routingMode: resolvedRoutingMode,
+              source: options.telemetrySource ?? 'live',
+              usage: extractNormalizedUsage(result.usage),
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: true,
+              onUsage: options.onUsage,
+            });
+            return plan;
           }
 
           const fallbackResult = await generateText({
@@ -463,18 +489,45 @@ export async function generateRemediationPlan(
             ...(providerOptions ? { providerOptions } : {}),
           });
 
-          return extractAndParseRemediationPlan(
+          const plan = extractAndParseRemediationPlan(
             fallbackResult.text,
             options.context.targetNode.id,
             options.origin,
             options.context.targetNode.label,
             options.context.pedagogicalConstraints.audienceLevel,
           );
+          emitAgentUsage({
+            providerId: liveProviderId,
+            modelId: activeModelId,
+            taskRole: 'curriculum_design',
+            tier: TASK_ROLE_TO_TIER.curriculum_design,
+            routingMode: resolvedRoutingMode,
+            source: options.telemetrySource ?? 'live',
+            usage: extractNormalizedUsage(fallbackResult.usage),
+            latencyMs: nowMs() - startedAt,
+            fallbackUsed,
+            ok: true,
+            onUsage: options.onUsage,
+          });
+          return plan;
         } catch (error) {
           if (options.signal?.aborted) {
             throw error;
           }
           if (isRetryableModelFallbackError(error)) {
+            emitAgentUsage({
+              providerId: liveProviderId,
+              modelId: activeModelId,
+              taskRole: 'curriculum_design',
+              tier: TASK_ROLE_TO_TIER.curriculum_design,
+              routingMode: resolvedRoutingMode,
+              source: options.telemetrySource ?? 'live',
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: false,
+              errorLabel: error instanceof Error ? error.message : String(error),
+              onUsage: options.onUsage,
+            });
             throw error;
           }
           lastError = error;
@@ -482,6 +535,19 @@ export async function generateRemediationPlan(
         }
       }
 
+      emitAgentUsage({
+        providerId: liveProviderId,
+        modelId: activeModelId,
+        taskRole: 'curriculum_design',
+        tier: TASK_ROLE_TO_TIER.curriculum_design,
+        routingMode: resolvedRoutingMode,
+        source: options.telemetrySource ?? 'live',
+        latencyMs: nowMs() - startedAt,
+        fallbackUsed,
+        ok: false,
+        errorLabel: lastError instanceof Error ? lastError.message : String(lastError),
+        onUsage: options.onUsage,
+      });
       throw new Error(
         `Remediation planner failed after ${maxRetries + 1} attempts: ${
           lastError instanceof Error ? lastError.message : String(lastError)

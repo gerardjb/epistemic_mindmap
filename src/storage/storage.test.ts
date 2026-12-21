@@ -6,20 +6,25 @@ import {
   type KnowledgeGraph,
 } from '../schema';
 import {
+  appendLlmTelemetryEvent,
   clearAllByokApiKeys,
   clearByokApiKey,
+  clearLlmTelemetryEvents,
   createAtlasStore,
   DEFAULT_DATABASE_NAME,
   exportCartridgeJson,
   exportProfileBackupJson,
   getActiveProfileStorageKey,
   getByokApiKey,
+  getLlmTelemetryEvents,
   getProviderSettings,
   importCartridgeJson,
   listConfiguredByokProviders,
   parseProfileBackupJson,
   saveProviderSettings,
   setByokApiKey,
+  summarizeTelemetryByModel,
+  summarizeTelemetryByRoutingMode,
 } from './index';
 
 const STARTER_CARTRIDGES = StarterCatalogSchema.parse(rawStarterSeeds).cartridges;
@@ -353,5 +358,66 @@ describe('Stripped .json cartridge export/import', () => {
     expect(imported.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(imported.nodes.every((n) => n.embedding === undefined)).toBe(true);
     expect(imported.nodes).toHaveLength(graphWithEmbeddings.nodes.length);
+  });
+
+  it('persists local LLM usage telemetry in localStorage and summarizes Auto vs Manual and per-model averages', () => {
+    clearLlmTelemetryEvents();
+    expect(getLlmTelemetryEvents()).toEqual([]);
+
+    appendLlmTelemetryEvent({
+      id: 'evt_1',
+      timestamp: '2026-12-21T18:00:00Z',
+      source: 'live',
+      providerId: 'google',
+      modelId: 'gemini-4-hydrogen',
+      taskRole: 'tutor_chat',
+      tier: 'balanced',
+      routingMode: 'auto',
+      inputTokens: 400,
+      outputTokens: 200,
+      reasoningTokens: 50,
+      totalTokens: 600,
+      latencyMs: 900,
+      ttftMs: 250,
+      fallbackUsed: false,
+      ok: true,
+    });
+
+    appendLlmTelemetryEvent({
+      id: 'evt_2',
+      timestamp: '2026-12-21T18:01:00Z',
+      source: 'live',
+      providerId: 'google',
+      modelId: 'gemini-3.8-flash',
+      taskRole: 'tutor_chat',
+      tier: 'balanced',
+      routingMode: 'manual',
+      inputTokens: 420,
+      outputTokens: 380,
+      reasoningTokens: 180,
+      totalTokens: 800,
+      latencyMs: 1400,
+      ttftMs: 400,
+      fallbackUsed: false,
+      ok: true,
+    });
+
+    const events = getLlmTelemetryEvents();
+    expect(events).toHaveLength(2);
+
+    const byMode = summarizeTelemetryByRoutingMode(events, 'google');
+    expect(byMode.auto.calls).toBe(1);
+    expect(byMode.auto.avgTotalTokens).toBe(600);
+    expect(byMode.auto.avgReasoningTokens).toBe(50);
+    expect(byMode.auto.avgTtftMs).toBe(250);
+    expect(byMode.manual.calls).toBe(1);
+    expect(byMode.manual.avgTotalTokens).toBe(800);
+    expect(byMode.manual.avgReasoningTokens).toBe(180);
+
+    const byModel = summarizeTelemetryByModel(events, 'google');
+    expect(byModel.map((row) => row.label)).toEqual(['gemini-3.8-flash', 'gemini-4-hydrogen']);
+
+    clearLlmTelemetryEvents();
+    expect(getLlmTelemetryEvents()).toEqual([]);
   });
 });

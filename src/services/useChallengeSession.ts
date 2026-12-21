@@ -8,6 +8,7 @@ import type {
   CartographerDiff,
   ChatMessage,
   KnowledgeNode,
+  ModelRoutingMode,
   ProviderId,
   SessionContext,
   SessionMode,
@@ -28,6 +29,7 @@ export type UseChallengeSessionOptions = {
   fallbackModelIds?: readonly string[];
   evalModelId?: string;
   evalFallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
   apiKey: string | null;
   mockChunkDelayMs?: number;
   onCommitEvaluation: (params: {
@@ -46,6 +48,7 @@ export function useChallengeSession({
   fallbackModelIds,
   evalModelId,
   evalFallbackModelIds,
+  routingMode,
   apiKey,
   mockChunkDelayMs,
   onCommitEvaluation,
@@ -87,6 +90,7 @@ export function useChallengeSession({
           providerId,
           modelId,
           fallbackModelIds,
+          routingMode,
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
@@ -127,7 +131,7 @@ export function useChallengeSession({
         }
       }
     },
-    [apiKey, fallbackModelIds, mockChunkDelayMs, modelId, providerId],
+    [apiKey, fallbackModelIds, mockChunkDelayMs, modelId, providerId, routingMode],
   );
 
   // Start a fresh Socratic session when target node, provider, or explicit restart changes.
@@ -188,6 +192,7 @@ export function useChallengeSession({
         providerId,
         modelId: evalModelId ?? modelId,
         fallbackModelIds: evalFallbackModelIds ?? fallbackModelIds,
+        routingMode,
         apiKey,
         signal: controller.signal,
       });
@@ -231,6 +236,7 @@ export function useChallengeSession({
     modelId,
     onCommitEvaluation,
     providerId,
+    routingMode,
   ]);
 
   const cancelStreaming = useCallback(() => {

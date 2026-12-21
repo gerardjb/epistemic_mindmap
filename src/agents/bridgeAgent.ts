@@ -5,7 +5,10 @@ import {
   type BridgePathProposal,
   type BridgeStep,
   type KnowledgeNode,
+  type LlmUsageEvent,
+  type ModelRoutingMode,
   type ProviderId,
+  type TelemetrySource,
 } from '../schema';
 import {
   AUDIENCE_REGISTER_GUIDANCE,
@@ -13,7 +16,8 @@ import {
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
-import { isRetryableModelFallbackError, withModelFallback } from './router';
+import { TASK_ROLE_TO_TIER, isRetryableModelFallbackError, withModelFallback } from './router';
+import { emitAgentUsage, extractNormalizedUsage, nowMs } from './telemetry';
 
 export type GenerateBridgeNodesOptions = {
   anchorNode: Pick<KnowledgeNode, 'id' | 'label' | 'summary' | 'domain'>;
@@ -24,6 +28,9 @@ export type GenerateBridgeNodesOptions = {
   providerId: ProviderId;
   modelId?: string;
   fallbackModelIds?: readonly string[];
+  routingMode?: ModelRoutingMode;
+  telemetrySource?: TelemetrySource;
+  onUsage?: (event: LlmUsageEvent) => void;
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -285,6 +292,9 @@ export async function generateBridgeNodes(
   }
 
   const liveProviderId = options.providerId;
+  const resolvedRoutingMode: ModelRoutingMode =
+    options.routingMode ??
+    (options.fallbackModelIds && options.fallbackModelIds.length > 0 ? 'auto' : 'manual');
   const system = buildBridgeSystemPrompt(options);
   const totalAttempts = Math.max(1, (options.maxRetries ?? 2) + 1);
 
@@ -293,6 +303,8 @@ export async function generateBridgeNodes(
     fallbackModelIds: options.fallbackModelIds,
     signal: options.signal,
     run: async (activeModelId) => {
+      const startedAt = nowMs();
+      const fallbackUsed = Boolean(activeModelId && options.modelId && activeModelId !== options.modelId);
       const model = createLanguageModel({
         providerId: liveProviderId,
         modelId: activeModelId,
@@ -323,11 +335,25 @@ export async function generateBridgeNodes(
               ...(providerOptions ? { providerOptions } : {}),
             });
 
-            return BridgePathProposalSchema.parse({
+            const parsed = BridgePathProposalSchema.parse({
               ...result.output,
               fromAnchorId: options.anchorNode.id,
               toTargetId: options.targetNode.id,
             });
+            emitAgentUsage({
+              providerId: liveProviderId,
+              modelId: activeModelId,
+              taskRole: 'bridge_generation',
+              tier: TASK_ROLE_TO_TIER.bridge_generation,
+              routingMode: resolvedRoutingMode,
+              source: options.telemetrySource ?? 'live',
+              usage: extractNormalizedUsage(result.usage),
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: true,
+              onUsage: options.onUsage,
+            });
+            return parsed;
           }
 
           const fallback = await generateText({
@@ -340,16 +366,43 @@ export async function generateBridgeNodes(
             ...(providerOptions ? { providerOptions } : {}),
           });
 
-          return extractAndParseBridgeProposal(
+          const parsed = extractAndParseBridgeProposal(
             fallback.text,
             options.anchorNode.id,
             options.targetNode.id,
           );
+          emitAgentUsage({
+            providerId: liveProviderId,
+            modelId: activeModelId,
+            taskRole: 'bridge_generation',
+            tier: TASK_ROLE_TO_TIER.bridge_generation,
+            routingMode: resolvedRoutingMode,
+            source: options.telemetrySource ?? 'live',
+            usage: extractNormalizedUsage(fallback.usage),
+            latencyMs: nowMs() - startedAt,
+            fallbackUsed,
+            ok: true,
+            onUsage: options.onUsage,
+          });
+          return parsed;
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') {
             throw error;
           }
           if (isRetryableModelFallbackError(error)) {
+            emitAgentUsage({
+              providerId: liveProviderId,
+              modelId: activeModelId,
+              taskRole: 'bridge_generation',
+              tier: TASK_ROLE_TO_TIER.bridge_generation,
+              routingMode: resolvedRoutingMode,
+              source: options.telemetrySource ?? 'live',
+              latencyMs: nowMs() - startedAt,
+              fallbackUsed,
+              ok: false,
+              errorLabel: error instanceof Error ? error.message : String(error),
+              onUsage: options.onUsage,
+            });
             throw error;
           }
           lastError = error;
@@ -357,6 +410,19 @@ export async function generateBridgeNodes(
         }
       }
 
+      emitAgentUsage({
+        providerId: liveProviderId,
+        modelId: activeModelId,
+        taskRole: 'bridge_generation',
+        tier: TASK_ROLE_TO_TIER.bridge_generation,
+        routingMode: resolvedRoutingMode,
+        source: options.telemetrySource ?? 'live',
+        latencyMs: nowMs() - startedAt,
+        fallbackUsed,
+        ok: false,
+        errorLabel: lastError instanceof Error ? lastError.message : String(lastError),
+        onUsage: options.onUsage,
+      });
       throw new Error(
         `Failed to generate bridge nodes after ${totalAttempts} attempt(s): ${
           lastError instanceof Error ? lastError.message : String(lastError)

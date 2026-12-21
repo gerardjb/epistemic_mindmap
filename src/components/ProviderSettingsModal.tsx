@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Check,
   Copy,
   Cpu,
@@ -21,6 +22,8 @@ import {
   type DiscoveredModel,
   type TierModelMap,
 } from '../services/useProviderSettings';
+import type { TelemetryBucketSummary } from '../services/useUsageTelemetry';
+import { UsageTelemetryPanel } from './UsageTelemetryPanel';
 
 export type ProviderSettingsModalProps = {
   isOpen: boolean;
@@ -33,6 +36,10 @@ export type ProviderSettingsModalProps = {
   discoveredModels: DiscoveredModel[];
   isLoadingModels: boolean;
   modelDiscoveryError: string | null;
+  telemetryRoutingSummary?: Record<ModelRoutingMode, TelemetryBucketSummary>;
+  telemetryModelBreakdown?: TelemetryBucketSummary[];
+  telemetryTotalCalls?: number;
+  onClearTelemetry?: () => void;
   getApiKey: (provider: ProviderId) => string | null;
   onSelectProvider: (provider: ProviderId) => void;
   onChangeRoutingMode?: (mode: ModelRoutingMode) => void;
@@ -57,6 +64,10 @@ export function ProviderSettingsModal({
   discoveredModels,
   isLoadingModels,
   modelDiscoveryError,
+  telemetryRoutingSummary,
+  telemetryModelBreakdown = [],
+  telemetryTotalCalls = 0,
+  onClearTelemetry,
   getApiKey,
   onSelectProvider,
   onChangeRoutingMode,
@@ -70,6 +81,7 @@ export function ProviderSettingsModal({
   onClose,
 }: ProviderSettingsModalProps) {
   const [copiedDiag, setCopiedDiag] = useState(false);
+  const [activeTab, setActiveTab] = useState<'provider' | 'telemetry'>('provider');
   const activeProvider = settings.activeProvider;
   const activeEntry =
     PROVIDER_LIST.find((entry) => entry.id === activeProvider) ?? PROVIDER_LIST[0]!;
@@ -174,8 +186,67 @@ export function ProviderSettingsModal({
           </button>
         </div>
 
+        {/* Settings Tabs */}
+        {telemetryRoutingSummary && onClearTelemetry && (
+          <div
+            role="tablist"
+            aria-label="Provider settings sections"
+            className="flex items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-6 py-2 dark:border-slate-800 dark:bg-slate-950/40"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'provider'}
+              onClick={() => setActiveTab('provider')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'provider'
+                  ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-900 dark:text-indigo-300 dark:ring-slate-700'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              <span>Provider &amp; Routing</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'telemetry'}
+              onClick={() => setActiveTab('telemetry')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                activeTab === 'telemetry'
+                  ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-900 dark:text-indigo-300 dark:ring-slate-700'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>Usage &amp; Benchmark</span>
+              {telemetryTotalCalls > 0 && (
+                <span className="rounded-full bg-indigo-100 px-1.5 py-0.2 font-mono text-[10px] text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                  {telemetryTotalCalls}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {activeTab === 'telemetry' && telemetryRoutingSummary && onClearTelemetry ? (
+            <UsageTelemetryPanel
+              activeProvider={activeProvider}
+              activeProviderLabel={activeEntry.shortLabel}
+              hasApiKey={activeProvider === 'mock' ? true : configuredKeys[activeProvider]}
+              apiKey={activeProvider === 'mock' ? null : getApiKey(activeProvider)}
+              manualModelId={settings.models[activeProvider]}
+              resolvedTiers={resolvedTiers}
+              discoveredModels={discoveredModels}
+              routingSummary={telemetryRoutingSummary}
+              modelBreakdown={telemetryModelBreakdown}
+              totalProviderCalls={telemetryTotalCalls}
+              onClearTelemetry={onClearTelemetry}
+            />
+          ) : (
+          <>
           {/* Provider selector grid */}
           <div>
             <div className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
@@ -588,6 +659,8 @@ export function ProviderSettingsModal({
                 />
               </button>
             </div>
+          )}
+          </>
           )}
         </div>
 
