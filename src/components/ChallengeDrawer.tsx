@@ -71,6 +71,9 @@ export type ChallengeDrawerProps = {
   existingNodeIds: readonly string[];
   providerId: ProviderId;
   modelId: string;
+  fallbackModelIds?: readonly string[];
+  evalModelId?: string;
+  evalFallbackModelIds?: readonly string[];
   apiKey: string | null;
   mockChunkDelayMs?: number;
   onCommitEvaluation: (params: {
@@ -118,6 +121,9 @@ export function ChallengeDrawer({
   existingNodeIds,
   providerId,
   modelId,
+  fallbackModelIds,
+  evalModelId,
+  evalFallbackModelIds,
   apiKey,
   mockChunkDelayMs,
   onCommitEvaluation,
@@ -166,6 +172,9 @@ export function ChallengeDrawer({
     existingNodeIds,
     providerId,
     modelId,
+    fallbackModelIds,
+    evalModelId,
+    evalFallbackModelIds,
     apiKey,
     mockChunkDelayMs,
     onCommitEvaluation,
@@ -176,7 +185,8 @@ export function ChallengeDrawer({
     origin: 'challenge',
     existingNodeIds,
     providerId,
-    modelId,
+    modelId: evalModelId ?? modelId,
+    fallbackModelIds: evalFallbackModelIds ?? fallbackModelIds,
     apiKey,
   });
 

@@ -18,6 +18,7 @@ import {
   windowChatHistory,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
+import { classifyVisualIntentFast, withModelFallback } from './router';
 import {
   DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
   consumeFullTextStream,
@@ -28,6 +29,7 @@ export type StreamNodePrimerOptions = {
   context: SessionContext;
   providerId: ProviderId;
   modelId?: string;
+  fallbackModelIds?: readonly string[];
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
@@ -445,6 +447,7 @@ export async function streamNodePrimer({
   context,
   providerId,
   modelId,
+  fallbackModelIds,
   apiKey,
   signal,
   onToken,
@@ -472,37 +475,51 @@ export async function streamNodePrimer({
     });
   }
 
-  const model = createLanguageModel({
-    providerId,
-    modelId,
-    apiKey,
-  });
-
   const system = buildStreamingPrimerSystemPrompt(validatedContext);
-  const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-  const providerOptions = buildProviderOptions(providerId, modelId);
-  const result = streamText({
-    model,
-    system,
-    prompt: `Write the concise anchored expository primer for "${validatedContext.targetNode.label}" now.`,
-    abortSignal: linkedAbort.signal,
-    temperature: 0.45,
-    maxOutputTokens: 4096,
-    maxRetries: 1,
-    ...(providerOptions ? { providerOptions } : {}),
-  });
+  let emittedAnyVisibleToken = false;
 
-  const fullText = await consumeFullTextStream(result.fullStream, {
-    linkedAbort,
-    inactivityTimeoutMs,
-    onToken,
-    onReasoningDelta,
-  });
+  const cleanedBody = await withModelFallback({
+    primaryModelId: modelId,
+    fallbackModelIds,
+    signal,
+    canFallback: () => !emittedAnyVisibleToken,
+    run: async (activeModelId) => {
+      const model = createLanguageModel({
+        providerId,
+        modelId: activeModelId,
+        apiKey,
+      });
 
-  const cleanedBody = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  if (!cleanedBody) {
-    throw new Error('Model returned an empty primer response.');
-  }
+      const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+      const providerOptions = buildProviderOptions(providerId, activeModelId);
+      const result = streamText({
+        model,
+        system,
+        prompt: `Write the concise anchored expository primer for "${validatedContext.targetNode.label}" now.`,
+        abortSignal: linkedAbort.signal,
+        temperature: 0.45,
+        maxOutputTokens: 4096,
+        maxRetries: 1,
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+
+      const fullText = await consumeFullTextStream(result.fullStream, {
+        linkedAbort,
+        inactivityTimeoutMs,
+        onToken: (chunk) => {
+          emittedAnyVisibleToken = true;
+          onToken?.(chunk);
+        },
+        onReasoningDelta,
+      });
+
+      const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!cleaned) {
+        throw new Error('Model returned an empty primer response.');
+      }
+      return cleaned;
+    },
+  });
 
   return NodePrimerSchema.parse({
     nodeId: validatedContext.targetNode.id,
@@ -799,6 +816,8 @@ export type StreamPrimerFollowUpOptions = {
   requestedVisualType?: VisualBlockType;
   providerId: ProviderId;
   modelId?: string;
+  fallbackModelIds?: readonly string[];
+  fastDecisionModelId?: string;
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
@@ -819,6 +838,8 @@ export async function streamPrimerFollowUp({
   requestedVisualType,
   providerId,
   modelId,
+  fallbackModelIds,
+  fastDecisionModelId,
   apiKey,
   signal,
   onToken,
@@ -827,7 +848,7 @@ export async function streamPrimerFollowUp({
   mockChunkDelayMs,
 }: StreamPrimerFollowUpOptions): Promise<string> {
   const validatedContext = SessionContextSchema.parse(context);
-  const resolvedVisual = requestedVisualType ?? detectRequestedVisualType(userRequest);
+  let resolvedVisual = requestedVisualType ?? detectRequestedVisualType(userRequest);
 
   if (providerId === 'mock') {
     const reply = buildMockPrimerFollowUp(validatedContext, userRequest, resolvedVisual);
@@ -838,11 +859,17 @@ export async function streamPrimerFollowUp({
     });
   }
 
-  const model = createLanguageModel({
-    providerId,
-    modelId,
-    apiKey,
-  });
+  // On Google Auto routing, let the ultra-lightweight `fast_decision` model (`gemini-decision-2`)
+  // catch implicit visual requests when explicit keywords didn't match regex.
+  if (!resolvedVisual && fastDecisionModelId && providerId === 'google') {
+    resolvedVisual = await classifyVisualIntentFast({
+      userRequest,
+      providerId,
+      modelId: fastDecisionModelId,
+      apiKey,
+      signal,
+    });
+  }
 
   const system = buildPrimerFollowUpSystemPrompt(validatedContext, resolvedVisual);
   const windowedHistory = windowChatHistory(followUpHistory, 12);
@@ -861,30 +888,48 @@ export async function streamPrimerFollowUp({
     },
   ];
 
-  const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-  const providerOptions = buildProviderOptions(providerId, modelId);
-  const result = streamText({
-    model,
-    system,
-    messages: modelMessages,
-    abortSignal: linkedAbort.signal,
-    temperature: 0.45,
-    maxOutputTokens: 4096,
-    maxRetries: 1,
-    ...(providerOptions ? { providerOptions } : {}),
+  let emittedAnyVisibleToken = false;
+  return withModelFallback({
+    primaryModelId: modelId,
+    fallbackModelIds,
+    signal,
+    canFallback: () => !emittedAnyVisibleToken,
+    run: async (activeModelId) => {
+      const model = createLanguageModel({
+        providerId,
+        modelId: activeModelId,
+        apiKey,
+      });
+
+      const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+      const providerOptions = buildProviderOptions(providerId, activeModelId);
+      const result = streamText({
+        model,
+        system,
+        messages: modelMessages,
+        abortSignal: linkedAbort.signal,
+        temperature: 0.45,
+        maxOutputTokens: 4096,
+        maxRetries: 1,
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+
+      const fullText = await consumeFullTextStream(result.fullStream, {
+        linkedAbort,
+        inactivityTimeoutMs,
+        onToken: (chunk) => {
+          emittedAnyVisibleToken = true;
+          onToken?.(chunk);
+        },
+        onReasoningDelta,
+      });
+
+      const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!cleaned) {
+        throw new Error('Model returned an empty follow-up response.');
+      }
+
+      return cleaned;
+    },
   });
-
-  const fullText = await consumeFullTextStream(result.fullStream, {
-    linkedAbort,
-    inactivityTimeoutMs,
-    onToken,
-    onReasoningDelta,
-  });
-
-  const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  if (!cleaned) {
-    throw new Error('Model returned an empty follow-up response.');
-  }
-
-  return cleaned;
 }

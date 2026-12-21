@@ -25,6 +25,9 @@ export type UseChallengeSessionOptions = {
   existingNodeIds: readonly string[];
   providerId: ProviderId;
   modelId: string;
+  fallbackModelIds?: readonly string[];
+  evalModelId?: string;
+  evalFallbackModelIds?: readonly string[];
   apiKey: string | null;
   mockChunkDelayMs?: number;
   onCommitEvaluation: (params: {
@@ -40,6 +43,9 @@ export function useChallengeSession({
   existingNodeIds,
   providerId,
   modelId,
+  fallbackModelIds,
+  evalModelId,
+  evalFallbackModelIds,
   apiKey,
   mockChunkDelayMs,
   onCommitEvaluation,
@@ -80,6 +86,7 @@ export function useChallengeSession({
           messages: history,
           providerId,
           modelId,
+          fallbackModelIds,
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
@@ -120,7 +127,7 @@ export function useChallengeSession({
         }
       }
     },
-    [apiKey, mockChunkDelayMs, modelId, providerId],
+    [apiKey, fallbackModelIds, mockChunkDelayMs, modelId, providerId],
   );
 
   // Start a fresh Socratic session when target node, provider, or explicit restart changes.
@@ -179,7 +186,8 @@ export function useChallengeSession({
         messages,
         existingNodeIds,
         providerId,
-        modelId,
+        modelId: evalModelId ?? modelId,
+        fallbackModelIds: evalFallbackModelIds ?? fallbackModelIds,
         apiKey,
         signal: controller.signal,
       });
@@ -213,7 +221,10 @@ export function useChallengeSession({
     }
   }, [
     apiKey,
+    evalFallbackModelIds,
+    evalModelId,
     existingNodeIds,
+    fallbackModelIds,
     isEvaluating,
     isStreaming,
     messages,

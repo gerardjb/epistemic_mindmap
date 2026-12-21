@@ -19,6 +19,8 @@ export type UsePrimerOptions = {
   sessionContext: SessionContext;
   providerId: ProviderId;
   modelId: string;
+  fallbackModelIds?: readonly string[];
+  fastDecisionModelId?: string;
   apiKey: string | null;
   store?: AtlasPersistenceStore;
   mockChunkDelayMs?: number;
@@ -35,6 +37,8 @@ export function usePrimer({
   sessionContext,
   providerId,
   modelId,
+  fallbackModelIds,
+  fastDecisionModelId,
   apiKey,
   store,
   mockChunkDelayMs,
@@ -85,6 +89,7 @@ export function usePrimer({
         context: latestContextRef.current,
         providerId,
         modelId,
+        fallbackModelIds,
         apiKey,
         signal: controller.signal,
         mockChunkDelayMs,
@@ -124,7 +129,7 @@ export function usePrimer({
         setIsModelReasoning(false);
       }
     }
-  }, [apiKey, graphId, mockChunkDelayMs, modelId, persistence, profileId, providerId]);
+  }, [apiKey, fallbackModelIds, graphId, mockChunkDelayMs, modelId, persistence, profileId, providerId]);
 
   const askFollowUp = useCallback(
     async (rawRequest: string, requestedVisualType?: VisualBlockType) => {
@@ -161,6 +166,8 @@ export function usePrimer({
           requestedVisualType,
           providerId,
           modelId,
+          fallbackModelIds,
+          fastDecisionModelId,
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
@@ -214,6 +221,8 @@ export function usePrimer({
     },
     [
       apiKey,
+      fallbackModelIds,
+      fastDecisionModelId,
       graphId,
       isFollowUpStreaming,
       isStreaming,

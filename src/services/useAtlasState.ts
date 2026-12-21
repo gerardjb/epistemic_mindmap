@@ -1168,6 +1168,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       stepCount?: number;
       providerId: ProviderId;
       modelId?: string;
+      fallbackModelIds?: readonly string[];
       apiKey?: string | null;
     }): Promise<(AddBridgePathResult & { stepNodes: KnowledgeNode[] }) | null> => {
       const currentGraph = activeGraphRef.current;
@@ -1205,6 +1206,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           stepCount: params.stepCount ?? 2,
           providerId: params.providerId,
           modelId: params.modelId,
+          fallbackModelIds: params.fallbackModelIds,
           apiKey: params.apiKey,
         });
 
@@ -1409,6 +1411,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       nodeCount?: number;
       providerId: ProviderId;
       modelId?: string;
+      fallbackModelIds?: readonly string[];
       apiKey?: string | null;
       signal?: AbortSignal;
       linkToParent?: {
@@ -1429,6 +1432,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           nodeCount: params.nodeCount,
           providerId: params.providerId,
           modelId: params.modelId,
+          fallbackModelIds: params.fallbackModelIds,
           apiKey: params.apiKey,
           signal: params.signal,
         });

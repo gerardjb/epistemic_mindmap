@@ -119,6 +119,10 @@ export type PrimerDrawerProps = {
   existingNodeIds?: readonly string[];
   providerId: ProviderId;
   modelId: string;
+  fallbackModelIds?: readonly string[];
+  fastDecisionModelId?: string;
+  remediationModelId?: string;
+  remediationFallbackModelIds?: readonly string[];
   apiKey: string | null;
   store?: AtlasPersistenceStore;
   mockChunkDelayMs?: number;
@@ -144,6 +148,10 @@ export function PrimerDrawer({
   existingNodeIds = [],
   providerId,
   modelId,
+  fallbackModelIds,
+  fastDecisionModelId,
+  remediationModelId,
+  remediationFallbackModelIds,
   apiKey,
   store,
   mockChunkDelayMs,
@@ -189,6 +197,8 @@ export function PrimerDrawer({
     sessionContext,
     providerId,
     modelId,
+    fallbackModelIds,
+    fastDecisionModelId,
     apiKey,
     store,
     mockChunkDelayMs,
@@ -199,7 +209,8 @@ export function PrimerDrawer({
     origin: 'primer',
     existingNodeIds,
     providerId,
-    modelId,
+    modelId: remediationModelId ?? modelId,
+    fallbackModelIds: remediationFallbackModelIds ?? fallbackModelIds,
     apiKey,
   });
 

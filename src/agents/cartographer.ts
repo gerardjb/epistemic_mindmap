@@ -14,6 +14,7 @@ import {
   windowChatHistory,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
+import { isRetryableModelFallbackError, withModelFallback } from './router';
 
 export function buildCartographerSystemPrompt(
   context: SessionContext,
@@ -174,6 +175,7 @@ export type EvaluateSessionTranscriptOptions = {
   existingNodeIds?: readonly string[];
   providerId: ProviderId;
   modelId?: string;
+  fallbackModelIds?: readonly string[];
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -207,6 +209,7 @@ export async function evaluateSessionTranscript({
   existingNodeIds = [],
   providerId,
   modelId,
+  fallbackModelIds,
   apiKey,
   signal,
   maxRetries = 2,
@@ -217,69 +220,76 @@ export async function evaluateSessionTranscript({
     return evaluateMockTranscript(validatedContext, messages, existingNodeIds);
   }
 
-  const model = createLanguageModel({
-    providerId,
-    modelId,
-    apiKey,
-  });
-
   const system = buildCartographerSystemPrompt(validatedContext, existingNodeIds);
   const transcriptText = formatTranscriptForCartographer(messages);
   const totalAttempts = Math.max(1, maxRetries + 1);
-  let lastError: unknown;
-  // OpenRouter's OpenAI-compatible adapter does not guarantee native json_schema support
-  // (especially across `:free` and `openrouter/free` models), so start directly on the
-  // single-call raw-JSON + strict Zod extractor path to avoid a wasted failed attempt.
-  let useJsonTextFallback = providerId === 'openrouter';
 
-  for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
-    const retryNote =
-      attempt > 1
-        ? `\n\nPrevious attempt failed (${
-            lastError instanceof Error ? lastError.message : String(lastError)
-          }). Return strictly valid JSON matching the schema with targetNodeId="${validatedContext.targetNode.id}".`
-        : '';
-
-    try {
-      const providerOptions = buildProviderOptions(providerId, modelId);
-      if (!useJsonTextFallback) {
-        const result = await generateText({
-          model,
-          output: Output.object({ schema: CartographerDiffSchema }),
-          system,
-          prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}":\n\n${transcriptText}${retryNote}`,
-          abortSignal: signal,
-          temperature: 0.2,
-          ...(providerOptions ? { providerOptions } : {}),
-        });
-
-        return CartographerDiffSchema.parse({
-          ...result.output,
-          targetNodeId: validatedContext.targetNode.id,
-        });
-      }
-
-      const fallbackResult = await generateText({
-        model,
-        system: `${system}\n\n${RAW_JSON_SCHEMA_INSTRUCTIONS}`,
-        prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}" and output ONLY valid JSON:\n\n${transcriptText}${retryNote}`,
-        abortSignal: signal,
-        temperature: 0.15,
-        maxOutputTokens: 4096,
-        ...(providerOptions ? { providerOptions } : {}),
+  return withModelFallback({
+    primaryModelId: modelId,
+    fallbackModelIds,
+    signal,
+    run: async (activeModelId) => {
+      const model = createLanguageModel({
+        providerId,
+        modelId: activeModelId,
+        apiKey,
       });
 
-      return extractAndParseCartographerDiff(fallbackResult.text, validatedContext.targetNode.id);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        throw error;
-      }
-      lastError = error;
-      // Switch to raw JSON extraction fallback after the first structured-output failure
-      // so free/non-strict models can still emit valid CartographerDiff JSON.
-      useJsonTextFallback = true;
-    }
-  }
+      let lastError: unknown;
+      let useJsonTextFallback = providerId === 'openrouter';
 
-  throw new CartographerValidationError(totalAttempts, lastError);
+      for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+        const retryNote =
+          attempt > 1
+            ? `\n\nPrevious attempt failed (${
+                lastError instanceof Error ? lastError.message : String(lastError)
+              }). Return strictly valid JSON matching the schema with targetNodeId="${validatedContext.targetNode.id}".`
+            : '';
+
+        try {
+          const providerOptions = buildProviderOptions(providerId, activeModelId);
+          if (!useJsonTextFallback) {
+            const result = await generateText({
+              model,
+              output: Output.object({ schema: CartographerDiffSchema }),
+              system,
+              prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}":\n\n${transcriptText}${retryNote}`,
+              abortSignal: signal,
+              temperature: 0.2,
+              ...(providerOptions ? { providerOptions } : {}),
+            });
+
+            return CartographerDiffSchema.parse({
+              ...result.output,
+              targetNodeId: validatedContext.targetNode.id,
+            });
+          }
+
+          const fallbackResult = await generateText({
+            model,
+            system: `${system}\n\n${RAW_JSON_SCHEMA_INSTRUCTIONS}`,
+            prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}" and output ONLY valid JSON:\n\n${transcriptText}${retryNote}`,
+            abortSignal: signal,
+            temperature: 0.15,
+            maxOutputTokens: 4096,
+            ...(providerOptions ? { providerOptions } : {}),
+          });
+
+          return extractAndParseCartographerDiff(fallbackResult.text, validatedContext.targetNode.id);
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            throw error;
+          }
+          // Let `withModelFallback` immediately step down to the next tier on 429/404/503
+          if (isRetryableModelFallbackError(error)) {
+            throw error;
+          }
+          lastError = error;
+          useJsonTextFallback = true;
+        }
+      }
+
+      throw new CartographerValidationError(totalAttempts, lastError);
+    },
+  });
 }

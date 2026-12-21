@@ -14,6 +14,7 @@ export type UseRemediationOptions = {
   existingNodeIds: readonly string[];
   providerId: ProviderId;
   modelId: string;
+  fallbackModelIds?: readonly string[];
   apiKey?: string | null;
 };
 
@@ -30,6 +31,7 @@ export function useRemediation({
   existingNodeIds,
   providerId,
   modelId,
+  fallbackModelIds,
   apiKey,
 }: UseRemediationOptions) {
   const [plan, setPlan] = useState<RemediationPlan | null>(null);
@@ -90,6 +92,7 @@ export function useRemediation({
           learnerQuestions: input?.learnerQuestions,
           providerId,
           modelId,
+          fallbackModelIds,
           apiKey,
           signal: controller.signal,
         });
@@ -119,7 +122,7 @@ export function useRemediation({
         }
       }
     },
-    [apiKey, existingNodeIds, modelId, origin, providerId, sessionContext],
+    [apiKey, existingNodeIds, fallbackModelIds, modelId, origin, providerId, sessionContext],
   );
 
   return {

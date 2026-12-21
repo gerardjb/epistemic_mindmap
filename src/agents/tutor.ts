@@ -10,6 +10,7 @@ import { generateMockTutorResponse, streamMockText } from './mockAgent';
 import { windowChatHistory } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
 import { buildReviewSystemPrompt } from './reviewAgent';
+import { withModelFallback } from './router';
 import { buildScaffoldSystemPrompt } from './scaffoldAgent';
 import {
   DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
@@ -34,6 +35,7 @@ export type StreamTutorTurnOptions = {
   messages: readonly ChatMessage[];
   providerId: ProviderId;
   modelId?: string;
+  fallbackModelIds?: readonly string[];
   apiKey?: string | null;
   signal?: AbortSignal;
   onToken?: (chunk: string) => void;
@@ -52,6 +54,7 @@ export async function streamTutorTurn({
   messages,
   providerId,
   modelId,
+  fallbackModelIds,
   apiKey,
   signal,
   onToken,
@@ -71,12 +74,6 @@ export async function streamTutorTurn({
   }
 
   const system = buildSystemPromptForMode(validatedContext);
-  const model = createLanguageModel({
-    providerId,
-    modelId,
-    apiKey,
-  });
-
   const windowedMessages = windowChatHistory(messages, 20);
   const modelMessages: ModelMessage[] =
     windowedMessages.length === 0
@@ -91,32 +88,50 @@ export async function streamTutorTurn({
           content: msg.content,
         }));
 
-  const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-  const providerOptions = buildProviderOptions(providerId, modelId);
-  const result = streamText({
-    model,
-    system,
-    messages: modelMessages,
-    abortSignal: linkedAbort.signal,
-    temperature: 0.6,
-    maxOutputTokens: 4096,
-    maxRetries: 1,
-    ...(providerOptions ? { providerOptions } : {}),
+  let emittedAnyVisibleToken = false;
+  return withModelFallback({
+    primaryModelId: modelId,
+    fallbackModelIds,
+    signal,
+    canFallback: () => !emittedAnyVisibleToken,
+    run: async (activeModelId) => {
+      const model = createLanguageModel({
+        providerId,
+        modelId: activeModelId,
+        apiKey,
+      });
+
+      const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
+      const providerOptions = buildProviderOptions(providerId, activeModelId);
+      const result = streamText({
+        model,
+        system,
+        messages: modelMessages,
+        abortSignal: linkedAbort.signal,
+        temperature: 0.6,
+        maxOutputTokens: 4096,
+        maxRetries: 1,
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+
+      const fullText = await consumeFullTextStream(result.fullStream, {
+        linkedAbort,
+        inactivityTimeoutMs,
+        onToken: (chunk) => {
+          emittedAnyVisibleToken = true;
+          onToken?.(chunk);
+        },
+        onReasoningDelta,
+      });
+
+      const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!cleaned) {
+        throw new Error(
+          'Model returned an empty response. Click Retry or try a different model in Provider Settings.',
+        );
+      }
+
+      return cleaned;
+    },
   });
-
-  const fullText = await consumeFullTextStream(result.fullStream, {
-    linkedAbort,
-    inactivityTimeoutMs,
-    onToken,
-    onReasoningDelta,
-  });
-
-  const cleaned = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  if (!cleaned) {
-    throw new Error(
-      'Model returned an empty response. Click Retry or try a different model in Provider Settings.',
-    );
-  }
-
-  return cleaned;
 }

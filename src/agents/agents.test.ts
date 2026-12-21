@@ -32,14 +32,18 @@ import {
   generateBridgeNodes,
   generateKnowledgeCartridge,
   generateRemediationPlan,
+  isRetryableModelFallbackError,
   materializeNaiveKnowledgeGraph,
+  resolveModelForTask,
   resolveOpenRouterReferer,
+  resolveTierModelsForProvider,
   stepDownAudienceLevel,
   StreamTimeoutError,
   streamNodePrimer,
   streamPrimerFollowUp,
   streamTutorTurn,
   windowChatHistory,
+  withModelFallback,
 } from './index';
 
 function makeContext(overrides?: Partial<SessionContext>): SessionContext {
@@ -784,5 +788,113 @@ describe('Inward Remediation Agent (Prerequisites & Foundations Space)', () => {
     // Cartographer prompt also steers struggling sessions toward prerequisite suggestions
     const cartoPrompt = buildCartographerSystemPrompt(makeContext(), ['self_attention_transformers']);
     expect(cartoPrompt).toContain('relationToTarget: "prerequisite"');
+  });
+});
+
+describe('Task-Based Model Router & Automatic Tier Fallback', () => {
+  it('routes Google Gemini Auto mode across gemini-4-hydrogen, gemini-helium, and gemini-decision-2 with step-down fallbacks', () => {
+    const userCatalog = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-decision-2', 'gemini-neon'];
+
+    const chatRoute = resolveModelForTask({
+      providerId: 'google',
+      taskRole: 'tutor_chat',
+      routingMode: 'auto',
+      discoveredModelIds: userCatalog,
+    });
+    expect(chatRoute.modelId).toBe('gemini-4-hydrogen');
+    expect(chatRoute.tier).toBe('balanced');
+    expect(chatRoute.fallbackModelIds).toContain('gemini-decision-2');
+
+    const evalRoute = resolveModelForTask({
+      providerId: 'google',
+      taskRole: 'structured_eval',
+      routingMode: 'auto',
+      discoveredModelIds: userCatalog,
+    });
+    expect(evalRoute.modelId).toBe('gemini-helium');
+    expect(evalRoute.tier).toBe('deep');
+    expect(evalRoute.fallbackModelIds).toEqual(['gemini-4-hydrogen', 'gemini-decision-2']);
+
+    const curriculumRoute = resolveModelForTask({
+      providerId: 'google',
+      taskRole: 'curriculum_design',
+      routingMode: 'auto',
+      discoveredModelIds: userCatalog,
+    });
+    expect(curriculumRoute.modelId).toBe('gemini-helium');
+
+    const decisionRoute = resolveModelForTask({
+      providerId: 'google',
+      taskRole: 'fast_decision',
+      routingMode: 'auto',
+      discoveredModelIds: userCatalog,
+    });
+    expect(decisionRoute.modelId).toBe('gemini-decision-2');
+    expect(decisionRoute.tier).toBe('lite');
+  });
+
+  it('dynamically adapts Google tiers to standard public Gemini 2.5 catalogs and keeps OpenRouter Auto on openrouter/free', () => {
+    const publicGoogleTiers = resolveTierModelsForProvider('google', [
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+    ]);
+    expect(publicGoogleTiers).toEqual({
+      deep: 'gemini-2.5-pro',
+      balanced: 'gemini-2.5-flash',
+      lite: 'gemini-2.5-flash-lite',
+    });
+
+    const openRouterEval = resolveModelForTask({
+      providerId: 'openrouter',
+      taskRole: 'structured_eval',
+      routingMode: 'auto',
+    });
+    expect(openRouterEval.modelId).toBe('openrouter/free');
+
+    const manualPinned = resolveModelForTask({
+      providerId: 'google',
+      taskRole: 'tutor_chat',
+      routingMode: 'manual',
+      manualModelId: 'gemini-neon',
+    });
+    expect(manualPinned.modelId).toBe('gemini-neon');
+    expect(manualPinned.isAuto).toBe(false);
+    expect(manualPinned.fallbackModelIds).toEqual([]);
+  });
+
+  it('automatically steps down on 429/404 errors in withModelFallback while rethrowing non-retryable errors', async () => {
+    expect(isRetryableModelFallbackError(new Error('429 RESOURCE_EXHAUSTED'))).toBe(true);
+    expect(isRetryableModelFallbackError(new Error('404 model not found'))).toBe(true);
+    expect(isRetryableModelFallbackError(new MissingApiKeyError('google'))).toBe(false);
+
+    const attempted: Array<string | undefined> = [];
+    const value = await withModelFallback({
+      primaryModelId: 'gemini-helium',
+      fallbackModelIds: ['gemini-4-hydrogen', 'gemini-decision-2'],
+      run: async (modelId) => {
+        attempted.push(modelId);
+        if (modelId === 'gemini-helium') {
+          throw Object.assign(new Error('Quota exceeded'), { statusCode: 429 });
+        }
+        return `ok:${modelId}`;
+      },
+    });
+    expect(value).toBe('ok:gemini-4-hydrogen');
+    expect(attempted).toEqual(['gemini-helium', 'gemini-4-hydrogen']);
+
+    // Non-retryable error must propagate immediately without trying fallbacks
+    const nonRetryAttempted: Array<string | undefined> = [];
+    await expect(
+      withModelFallback({
+        primaryModelId: 'gemini-helium',
+        fallbackModelIds: ['gemini-4-hydrogen'],
+        run: async (modelId) => {
+          nonRetryAttempted.push(modelId);
+          throw new MissingApiKeyError('google');
+        },
+      }),
+    ).rejects.toThrow(MissingApiKeyError);
+    expect(nonRetryAttempted).toEqual(['gemini-helium']);
   });
 });

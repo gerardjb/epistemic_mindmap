@@ -16,6 +16,7 @@ import {
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
+import { isRetryableModelFallbackError, withModelFallback } from './router';
 
 export type GenerateRemediationPlanOptions = {
   context: SessionContext;
@@ -31,6 +32,7 @@ export type GenerateRemediationPlanOptions = {
   learnerQuestions?: readonly string[];
   providerId: ProviderId;
   modelId?: string;
+  fallbackModelIds?: readonly string[];
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -398,81 +400,93 @@ export async function generateRemediationPlan(
     return buildMockRemediationPlan(options);
   }
 
-  const model = createLanguageModel({
-    providerId: options.providerId,
-    modelId: options.modelId,
-    apiKey: options.apiKey,
-  });
-
+  const liveProviderId = options.providerId;
   const systemPrompt = buildRemediationSystemPrompt(options);
-  const providerOptions = buildProviderOptions(options.providerId, options.modelId);
   const maxRetries = options.maxRetries ?? 2;
-  let lastError: unknown;
-  let useJsonTextFallback = options.providerId === 'openrouter';
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    if (options.signal?.aborted) {
-      throw new DOMException('Remediation generation aborted.', 'AbortError');
-    }
-
-    try {
-      if (!useJsonTextFallback) {
-        const result = await generateText({
-          model,
-          system: systemPrompt,
-          prompt: `Produce the ordered inward RemediationPlan for "${options.context.targetNode.label}" (targetNodeId: "${options.context.targetNode.id}", origin: "${options.origin}").`,
-          output: Output.object({ schema: RemediationPlanSchema }),
-          temperature: 0.3,
-          maxOutputTokens: 2048,
-          abortSignal: options.signal,
-          ...(providerOptions ? { providerOptions } : {}),
-        });
-
-        const normalizedPrereqs = result.output.prerequisiteNodes
-          .filter((n) => n.id !== options.context.targetNode.id)
-          .map((n) => ({ ...n, relationToTarget: 'prerequisite' as const }));
-
-        if (normalizedPrereqs.length === 0) {
-          throw new Error('Model returned no valid prerequisite nodes.');
-        }
-
-        return RemediationPlanSchema.parse({
-          ...result.output,
-          targetNodeId: options.context.targetNode.id,
-          origin: options.origin,
-          prerequisiteNodes: normalizedPrereqs,
-        });
-      }
-
-      const fallbackResult = await generateText({
-        model,
-        system: `${systemPrompt}\n\n${RAW_REMEDIATION_JSON_INSTRUCTIONS}`,
-        prompt: `Generate the inward RemediationPlan JSON for "${options.context.targetNode.label}" (targetNodeId: "${options.context.targetNode.id}", origin: "${options.origin}"). Return raw JSON only.`,
-        temperature: 0.3,
-        maxOutputTokens: 2048,
-        abortSignal: options.signal,
-        ...(providerOptions ? { providerOptions } : {}),
+  return withModelFallback({
+    primaryModelId: options.modelId,
+    fallbackModelIds: options.fallbackModelIds,
+    signal: options.signal,
+    run: async (activeModelId) => {
+      const model = createLanguageModel({
+        providerId: liveProviderId,
+        modelId: activeModelId,
+        apiKey: options.apiKey,
       });
 
-      return extractAndParseRemediationPlan(
-        fallbackResult.text,
-        options.context.targetNode.id,
-        options.origin,
-        options.context.targetNode.label,
-        options.context.pedagogicalConstraints.audienceLevel,
-      );
-    } catch (error) {
-      if (options.signal?.aborted) {
-        throw error;
-      }
-      lastError = error;
-      useJsonTextFallback = true;
-    }
-  }
+      const providerOptions = buildProviderOptions(options.providerId, activeModelId);
+      let lastError: unknown;
+      let useJsonTextFallback = options.providerId === 'openrouter';
 
-  throw new Error(
-    `Remediation planner failed after ${maxRetries + 1} attempts: ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`,
-  );
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        if (options.signal?.aborted) {
+          throw new DOMException('Remediation generation aborted.', 'AbortError');
+        }
+
+        try {
+          if (!useJsonTextFallback) {
+            const result = await generateText({
+              model,
+              system: systemPrompt,
+              prompt: `Produce the ordered inward RemediationPlan for "${options.context.targetNode.label}" (targetNodeId: "${options.context.targetNode.id}", origin: "${options.origin}").`,
+              output: Output.object({ schema: RemediationPlanSchema }),
+              temperature: 0.3,
+              maxOutputTokens: 2048,
+              abortSignal: options.signal,
+              ...(providerOptions ? { providerOptions } : {}),
+            });
+
+            const normalizedPrereqs = result.output.prerequisiteNodes
+              .filter((n) => n.id !== options.context.targetNode.id)
+              .map((n) => ({ ...n, relationToTarget: 'prerequisite' as const }));
+
+            if (normalizedPrereqs.length === 0) {
+              throw new Error('Model returned no valid prerequisite nodes.');
+            }
+
+            return RemediationPlanSchema.parse({
+              ...result.output,
+              targetNodeId: options.context.targetNode.id,
+              origin: options.origin,
+              prerequisiteNodes: normalizedPrereqs,
+            });
+          }
+
+          const fallbackResult = await generateText({
+            model,
+            system: `${systemPrompt}\n\n${RAW_REMEDIATION_JSON_INSTRUCTIONS}`,
+            prompt: `Generate the inward RemediationPlan JSON for "${options.context.targetNode.label}" (targetNodeId: "${options.context.targetNode.id}", origin: "${options.origin}"). Return raw JSON only.`,
+            temperature: 0.3,
+            maxOutputTokens: 2048,
+            abortSignal: options.signal,
+            ...(providerOptions ? { providerOptions } : {}),
+          });
+
+          return extractAndParseRemediationPlan(
+            fallbackResult.text,
+            options.context.targetNode.id,
+            options.origin,
+            options.context.targetNode.label,
+            options.context.pedagogicalConstraints.audienceLevel,
+          );
+        } catch (error) {
+          if (options.signal?.aborted) {
+            throw error;
+          }
+          if (isRetryableModelFallbackError(error)) {
+            throw error;
+          }
+          lastError = error;
+          useJsonTextFallback = true;
+        }
+      }
+
+      throw new Error(
+        `Remediation planner failed after ${maxRetries + 1} attempts: ${
+          lastError instanceof Error ? lastError.message : String(lastError)
+        }`,
+      );
+    },
+  });
 }

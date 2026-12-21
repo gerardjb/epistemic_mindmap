@@ -20,6 +20,7 @@ import {
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
+import { isRetryableModelFallbackError, withModelFallback } from './router';
 
 export type GenerateKnowledgeCartridgeOptions = {
   topic: string;
@@ -28,6 +29,7 @@ export type GenerateKnowledgeCartridgeOptions = {
   nodeCount?: number;
   providerId: ProviderId;
   modelId?: string;
+  fallbackModelIds?: readonly string[];
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -485,70 +487,82 @@ export async function generateKnowledgeCartridge(
     return materializeNaiveKnowledgeGraph(mockDraft, request.audienceLevel, request.topic);
   }
 
-  const model = createLanguageModel({
-    providerId: options.providerId,
-    modelId: options.modelId,
-    apiKey: options.apiKey,
-  });
-
+  const liveProviderId = options.providerId;
   const system = buildCartridgeSystemPrompt(request);
-  const providerOptions = buildProviderOptions(options.providerId, options.modelId);
   const totalAttempts = Math.max(1, (options.maxRetries ?? 2) + 1);
-  let lastError: unknown;
-  let useJsonTextFallback = options.providerId === 'openrouter';
 
-  for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
-    const retryNote =
-      attempt > 1
-        ? `\n\nPrevious attempt failed (${
-            lastError instanceof Error ? lastError.message : String(lastError)
-          }). Return strictly valid JSON with ${request.nodeCount} distinct nodes and valid edges.`
-        : '';
-
-    try {
-      if (!useJsonTextFallback) {
-        const result = await generateText({
-          model,
-          output: Output.object({ schema: GeneratedCartridgeDraftSchema }),
-          system,
-          prompt: `Curate a ${request.nodeCount}-node starter knowledge space for "${request.topic}".${retryNote}`,
-          abortSignal: options.signal,
-          temperature: 0.45,
-          maxOutputTokens: 4096,
-          ...(providerOptions ? { providerOptions } : {}),
-        });
-
-        return materializeNaiveKnowledgeGraph(
-          result.output,
-          request.audienceLevel,
-          request.topic,
-        );
-      }
-
-      const fallback = await generateText({
-        model,
-        system: `${system}\n\n${RAW_CARTRIDGE_JSON_INSTRUCTIONS}`,
-        prompt: `Curate a ${request.nodeCount}-node starter knowledge space for "${request.topic}" and output ONLY valid JSON.${retryNote}`,
-        abortSignal: options.signal,
-        temperature: 0.35,
-        maxOutputTokens: 4096,
-        ...(providerOptions ? { providerOptions } : {}),
+  return withModelFallback({
+    primaryModelId: options.modelId,
+    fallbackModelIds: options.fallbackModelIds,
+    signal: options.signal,
+    run: async (activeModelId) => {
+      const model = createLanguageModel({
+        providerId: liveProviderId,
+        modelId: activeModelId,
+        apiKey: options.apiKey,
       });
 
-      const draft = extractAndParseCartridgeDraft(fallback.text);
-      return materializeNaiveKnowledgeGraph(draft, request.audienceLevel, request.topic);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        throw error;
-      }
-      lastError = error;
-      useJsonTextFallback = true;
-    }
-  }
+      const providerOptions = buildProviderOptions(options.providerId, activeModelId);
+      let lastError: unknown;
+      let useJsonTextFallback = options.providerId === 'openrouter';
 
-  throw new Error(
-    `Failed to generate knowledge space after ${totalAttempts} attempt(s): ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`,
-  );
+      for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+        const retryNote =
+          attempt > 1
+            ? `\n\nPrevious attempt failed (${
+                lastError instanceof Error ? lastError.message : String(lastError)
+              }). Return strictly valid JSON with ${request.nodeCount} distinct nodes and valid edges.`
+            : '';
+
+        try {
+          if (!useJsonTextFallback) {
+            const result = await generateText({
+              model,
+              output: Output.object({ schema: GeneratedCartridgeDraftSchema }),
+              system,
+              prompt: `Curate a ${request.nodeCount}-node starter knowledge space for "${request.topic}".${retryNote}`,
+              abortSignal: options.signal,
+              temperature: 0.45,
+              maxOutputTokens: 4096,
+              ...(providerOptions ? { providerOptions } : {}),
+            });
+
+            return materializeNaiveKnowledgeGraph(
+              result.output,
+              request.audienceLevel,
+              request.topic,
+            );
+          }
+
+          const fallback = await generateText({
+            model,
+            system: `${system}\n\n${RAW_CARTRIDGE_JSON_INSTRUCTIONS}`,
+            prompt: `Curate a ${request.nodeCount}-node starter knowledge space for "${request.topic}" and output ONLY valid JSON.${retryNote}`,
+            abortSignal: options.signal,
+            temperature: 0.35,
+            maxOutputTokens: 4096,
+            ...(providerOptions ? { providerOptions } : {}),
+          });
+
+          const draft = extractAndParseCartridgeDraft(fallback.text);
+          return materializeNaiveKnowledgeGraph(draft, request.audienceLevel, request.topic);
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            throw error;
+          }
+          if (isRetryableModelFallbackError(error)) {
+            throw error;
+          }
+          lastError = error;
+          useJsonTextFallback = true;
+        }
+      }
+
+      throw new Error(
+        `Failed to generate knowledge space after ${totalAttempts} attempt(s): ${
+          lastError instanceof Error ? lastError.message : String(lastError)
+        }`,
+      );
+    },
+  });
 }

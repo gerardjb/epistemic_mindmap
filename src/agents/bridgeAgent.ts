@@ -13,6 +13,7 @@ import {
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel } from './provider';
+import { isRetryableModelFallbackError, withModelFallback } from './router';
 
 export type GenerateBridgeNodesOptions = {
   anchorNode: Pick<KnowledgeNode, 'id' | 'label' | 'summary' | 'domain'>;
@@ -22,6 +23,7 @@ export type GenerateBridgeNodesOptions = {
   stepCount?: number;
   providerId: ProviderId;
   modelId?: string;
+  fallbackModelIds?: readonly string[];
   apiKey?: string | null;
   signal?: AbortSignal;
   maxRetries?: number;
@@ -282,74 +284,84 @@ export async function generateBridgeNodes(
     return buildMockBridgeProposal(options);
   }
 
-  const model = createLanguageModel({
-    providerId: options.providerId,
-    modelId: options.modelId,
-    apiKey: options.apiKey,
-  });
-
+  const liveProviderId = options.providerId;
   const system = buildBridgeSystemPrompt(options);
   const totalAttempts = Math.max(1, (options.maxRetries ?? 2) + 1);
-  let lastError: unknown;
-  // Start directly on the single-call raw-JSON + Zod extractor path on OpenRouter
-  // so `:free` / `openrouter/free` models don't waste an attempt on unsupported json_schema.
-  let useJsonTextFallback = options.providerId === 'openrouter';
 
-  for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
-    const retryNote =
-      attempt > 1
-        ? `\n\nPrevious attempt failed (${
-            lastError instanceof Error ? lastError.message : String(lastError)
-          }). Return strictly valid JSON with fromAnchorId="${options.anchorNode.id}" and toTargetId="${options.targetNode.id}".`
-        : '';
-
-    try {
-      const providerOptions = buildProviderOptions(options.providerId, options.modelId);
-      if (!useJsonTextFallback) {
-        const result = await generateText({
-          model,
-          output: Output.object({ schema: BridgePathProposalSchema }),
-          system,
-          prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}".${retryNote}`,
-          abortSignal: options.signal,
-          temperature: 0.4,
-          ...(providerOptions ? { providerOptions } : {}),
-        });
-
-        return BridgePathProposalSchema.parse({
-          ...result.output,
-          fromAnchorId: options.anchorNode.id,
-          toTargetId: options.targetNode.id,
-        });
-      }
-
-      const fallback = await generateText({
-        model,
-        system: `${system}\n\n${RAW_BRIDGE_JSON_INSTRUCTIONS}`,
-        prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}" and output ONLY valid JSON.${retryNote}`,
-        abortSignal: options.signal,
-        temperature: 0.3,
-        maxOutputTokens: 4096,
-        ...(providerOptions ? { providerOptions } : {}),
+  return withModelFallback({
+    primaryModelId: options.modelId,
+    fallbackModelIds: options.fallbackModelIds,
+    signal: options.signal,
+    run: async (activeModelId) => {
+      const model = createLanguageModel({
+        providerId: liveProviderId,
+        modelId: activeModelId,
+        apiKey: options.apiKey,
       });
 
-      return extractAndParseBridgeProposal(
-        fallback.text,
-        options.anchorNode.id,
-        options.targetNode.id,
-      );
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
-        throw error;
-      }
-      lastError = error;
-      useJsonTextFallback = true;
-    }
-  }
+      let lastError: unknown;
+      let useJsonTextFallback = options.providerId === 'openrouter';
 
-  throw new Error(
-    `Failed to generate bridge nodes after ${totalAttempts} attempt(s): ${
-      lastError instanceof Error ? lastError.message : String(lastError)
-    }`,
-  );
+      for (let attempt = 1; attempt <= totalAttempts; attempt += 1) {
+        const retryNote =
+          attempt > 1
+            ? `\n\nPrevious attempt failed (${
+                lastError instanceof Error ? lastError.message : String(lastError)
+              }). Return strictly valid JSON with fromAnchorId="${options.anchorNode.id}" and toTargetId="${options.targetNode.id}".`
+            : '';
+
+        try {
+          const providerOptions = buildProviderOptions(options.providerId, activeModelId);
+          if (!useJsonTextFallback) {
+            const result = await generateText({
+              model,
+              output: Output.object({ schema: BridgePathProposalSchema }),
+              system,
+              prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}".${retryNote}`,
+              abortSignal: options.signal,
+              temperature: 0.4,
+              ...(providerOptions ? { providerOptions } : {}),
+            });
+
+            return BridgePathProposalSchema.parse({
+              ...result.output,
+              fromAnchorId: options.anchorNode.id,
+              toTargetId: options.targetNode.id,
+            });
+          }
+
+          const fallback = await generateText({
+            model,
+            system: `${system}\n\n${RAW_BRIDGE_JSON_INSTRUCTIONS}`,
+            prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}" and output ONLY valid JSON.${retryNote}`,
+            abortSignal: options.signal,
+            temperature: 0.3,
+            maxOutputTokens: 4096,
+            ...(providerOptions ? { providerOptions } : {}),
+          });
+
+          return extractAndParseBridgeProposal(
+            fallback.text,
+            options.anchorNode.id,
+            options.targetNode.id,
+          );
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            throw error;
+          }
+          if (isRetryableModelFallbackError(error)) {
+            throw error;
+          }
+          lastError = error;
+          useJsonTextFallback = true;
+        }
+      }
+
+      throw new Error(
+        `Failed to generate bridge nodes after ${totalAttempts} attempt(s): ${
+          lastError instanceof Error ? lastError.message : String(lastError)
+        }`,
+      );
+    },
+  });
 }

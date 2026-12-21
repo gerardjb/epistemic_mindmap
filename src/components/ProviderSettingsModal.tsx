@@ -11,11 +11,16 @@ import {
   Lock,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import type { LiveProviderId, ProviderId, ProviderSettings } from '../schema';
-import { PROVIDER_LIST, type DiscoveredModel } from '../services/useProviderSettings';
+import type { LiveProviderId, ModelRoutingMode, ProviderId, ProviderSettings } from '../schema';
+import {
+  PROVIDER_LIST,
+  type DiscoveredModel,
+  type TierModelMap,
+} from '../services/useProviderSettings';
 
 export type ProviderSettingsModalProps = {
   isOpen: boolean;
@@ -23,11 +28,14 @@ export type ProviderSettingsModalProps = {
   configuredKeys: Record<LiveProviderId, boolean>;
   socraticStrict: boolean;
   crossSpaceAnchorsEnabled?: boolean;
+  routingMode?: ModelRoutingMode;
+  resolvedTiers?: TierModelMap;
   discoveredModels: DiscoveredModel[];
   isLoadingModels: boolean;
   modelDiscoveryError: string | null;
   getApiKey: (provider: ProviderId) => string | null;
   onSelectProvider: (provider: ProviderId) => void;
+  onChangeRoutingMode?: (mode: ModelRoutingMode) => void;
   onChangeModel: (provider: ProviderId, modelId: string) => void;
   onSaveApiKey: (provider: LiveProviderId, key: string) => void;
   onRemoveApiKey: (provider: LiveProviderId) => void;
@@ -44,11 +52,14 @@ export function ProviderSettingsModal({
   configuredKeys,
   socraticStrict,
   crossSpaceAnchorsEnabled = true,
+  routingMode = 'auto',
+  resolvedTiers,
   discoveredModels,
   isLoadingModels,
   modelDiscoveryError,
   getApiKey,
   onSelectProvider,
+  onChangeRoutingMode,
   onChangeModel,
   onSaveApiKey,
   onRemoveApiKey,
@@ -215,7 +226,7 @@ export function ProviderSettingsModal({
 
           {/* Active provider config */}
           <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {activeEntry.label} Configuration
               </h3>
@@ -224,13 +235,127 @@ export function ProviderSettingsModal({
               </span>
             </div>
 
+            {isLiveProvider && onChangeRoutingMode && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Model Routing
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Model routing mode"
+                    className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onChangeRoutingMode('auto')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        routingMode === 'auto'
+                          ? 'bg-indigo-600 text-white shadow-2xs dark:bg-indigo-500'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                      }`}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>Auto (Recommended)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeRoutingMode('manual')}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        routingMode === 'manual'
+                          ? 'bg-indigo-600 text-white shadow-2xs dark:bg-indigo-500'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                      }`}
+                    >
+                      Manual Override
+                    </button>
+                  </div>
+                </div>
+
+                {routingMode === 'auto' && resolvedTiers && (
+                  <div className="space-y-2 rounded-xl border border-indigo-200/80 bg-white p-3 text-xs dark:border-indigo-500/30 dark:bg-slate-900">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                        {activeProvider === 'google'
+                          ? 'Task-Tiered Gemini Routing (with automatic 429/404 step-down)'
+                          : activeProvider === 'openrouter'
+                            ? 'OpenRouter Free Auto-Router'
+                            : 'Automatic Task-Tiered Routing'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={
+                          isLoadingModels ||
+                          (activeProvider !== 'openrouter' && !keyDraft.trim())
+                        }
+                        onClick={() => void onRefreshModels(activeProvider, keyDraft)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                      >
+                        {isLoadingModels ? (
+                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-2.5 w-2.5" />
+                        )}
+                        <span>Sync Catalog</span>
+                      </button>
+                    </div>
+
+                    {activeProvider === 'openrouter' ? (
+                      <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] dark:bg-slate-950/60">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          All Tutoring, Primers &amp; Evaluation
+                        </span>
+                        <code className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {resolvedTiers.balanced}
+                        </code>
+                      </div>
+                    ) : (
+                      <div className="space-y-1 text-[11px]">
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-950/60">
+                          <span className="text-slate-600 dark:text-slate-400">
+                            Chat, Primers &amp; Bridges
+                          </span>
+                          <code className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                            {resolvedTiers.balanced}
+                          </code>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-950/60">
+                          <span className="text-slate-600 dark:text-slate-400">
+                            Rubric Grading, Remediation &amp; New Spaces
+                          </span>
+                          <code className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                            {resolvedTiers.deep}
+                          </code>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-950/60">
+                          <span className="text-slate-600 dark:text-slate-400">
+                            Quick Intent Gates &amp; Safety Fallback
+                          </span>
+                          <code className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                            {resolvedTiers.lite}
+                          </code>
+                        </div>
+                      </div>
+                    )}
+
+                    {modelDiscoveryError && (
+                      <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                        {modelDiscoveryError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(!isLiveProvider || routingMode === 'manual') && (
             <div>
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="provider-model-input"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300"
                 >
-                  Model ID
+                  Pinned Model ID
                 </label>
                 {isLiveProvider && (
                   <button
@@ -320,6 +445,7 @@ export function ProviderSettingsModal({
                 </div>
               )}
             </div>
+            )}
 
             {isLiveProvider && (
               <div>

@@ -124,12 +124,16 @@ export function App() {
     configuredKeys,
     activeProvider,
     activeProviderMeta,
+    routingMode,
+    resolvedTiers,
+    resolveTaskModel,
     activeModelId,
     hasActiveApiKey,
     discoveredModels,
     isLoadingModels,
     modelDiscoveryError,
     setActiveProvider,
+    setRoutingMode,
     setModelForProvider,
     saveApiKey,
     removeApiKey,
@@ -162,6 +166,13 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [isMobileMenuOpen]);
+
+  const tutorRoute = useMemo(() => resolveTaskModel('tutor_chat'), [resolveTaskModel]);
+  const primerRoute = useMemo(() => resolveTaskModel('primer_exposition'), [resolveTaskModel]);
+  const evalRoute = useMemo(() => resolveTaskModel('structured_eval'), [resolveTaskModel]);
+  const curriculumRoute = useMemo(() => resolveTaskModel('curriculum_design'), [resolveTaskModel]);
+  const bridgeRoute = useMemo(() => resolveTaskModel('bridge_generation'), [resolveTaskModel]);
+  const fastDecisionRoute = useMemo(() => resolveTaskModel('fast_decision'), [resolveTaskModel]);
 
   const existingNodeIds = useMemo(
     () => activeGraph.nodes.map((node) => node.id),
@@ -670,7 +681,8 @@ export function App() {
                   anchorNodeId,
                   stepCount,
                   providerId: activeProvider,
-                  modelId: activeModelId,
+                  modelId: bridgeRoute.modelId,
+                  fallbackModelIds: bridgeRoute.fallbackModelIds,
                   apiKey: getApiKey(activeProvider),
                 });
                 return result ? result.stepNodes : null;
@@ -690,7 +702,11 @@ export function App() {
             sessionContext={selectedSessionContext}
             existingNodeIds={existingNodeIds}
             providerId={activeProvider}
-            modelId={activeModelId}
+            modelId={primerRoute.modelId}
+            fallbackModelIds={primerRoute.fallbackModelIds}
+            fastDecisionModelId={fastDecisionRoute.isAuto ? fastDecisionRoute.modelId : undefined}
+            remediationModelId={evalRoute.modelId}
+            remediationFallbackModelIds={evalRoute.fallbackModelIds}
             apiKey={getApiKey(activeProvider)}
             onAddPrerequisiteNodes={addProposedCandidatesToGraph}
             onAddPrerequisiteChain={addPrerequisiteChainToActiveGraph}
@@ -707,7 +723,10 @@ export function App() {
             sessionContext={selectedSessionContext}
             existingNodeIds={existingNodeIds}
             providerId={activeProvider}
-            modelId={activeModelId}
+            modelId={tutorRoute.modelId}
+            fallbackModelIds={tutorRoute.fallbackModelIds}
+            evalModelId={evalRoute.modelId}
+            evalFallbackModelIds={evalRoute.fallbackModelIds}
             apiKey={getApiKey(activeProvider)}
             onCommitEvaluation={applySessionEvaluation}
             onAddCandidates={addProposedCandidatesToGraph}
@@ -729,7 +748,7 @@ export function App() {
         defaultAudienceLevel={activeProfile.audienceLevel}
         activeProvider={activeProvider}
         activeProviderLabel={activeProviderMeta.label}
-        activeModelId={activeModelId}
+        activeModelId={curriculumRoute.modelId}
         hasActiveApiKey={hasActiveApiKey}
         isGenerating={isGeneratingCartridge}
         onCreateSpace={async ({
@@ -746,7 +765,8 @@ export function App() {
             audienceLevel,
             nodeCount,
             providerId: activeProvider,
-            modelId: activeModelId,
+            modelId: curriculumRoute.modelId,
+            fallbackModelIds: curriculumRoute.fallbackModelIds,
             apiKey: getApiKey(activeProvider),
             signal,
             ...(createSpaceParentLink ? { linkToParent: createSpaceParentLink } : {}),
@@ -767,11 +787,14 @@ export function App() {
         configuredKeys={configuredKeys}
         socraticStrict={socraticStrict}
         crossSpaceAnchorsEnabled={crossSpaceAnchorsEnabled}
+        routingMode={routingMode}
+        resolvedTiers={resolvedTiers}
         discoveredModels={discoveredModels}
         isLoadingModels={isLoadingModels}
         modelDiscoveryError={modelDiscoveryError}
         getApiKey={getApiKey}
         onSelectProvider={setActiveProvider}
+        onChangeRoutingMode={setRoutingMode}
         onChangeModel={setModelForProvider}
         onSaveApiKey={saveApiKey}
         onRemoveApiKey={removeApiKey}

@@ -100,6 +100,7 @@ export async function fetchAvailableModels({
     const payload: unknown = await response.json();
     const rawList = isRecord(payload) && Array.isArray(payload.models) ? payload.models : [];
     const parsed: DiscoveredModel[] = [];
+    const googleExcludePattern = /(?:embed|embedding|imagen|veo|tts|whisper|aqa|bisection|audio-only)/i;
     for (const item of rawList) {
       if (!isRecord(item) || typeof item.name !== 'string') continue;
       const methods = Array.isArray(item.supportedGenerationMethods)
@@ -107,7 +108,7 @@ export async function fetchAvailableModels({
         : [];
       if (methods.length > 0 && !methods.includes('generateContent')) continue;
       const id = item.name.replace(/^models\//, '');
-      if (!id.toLowerCase().includes('gemini')) continue;
+      if (googleExcludePattern.test(id)) continue;
       parsed.push({
         id,
         label:

@@ -18,10 +18,26 @@ export const LiveProviderIdSchema = z.enum([
 ]);
 export type LiveProviderId = z.infer<typeof LiveProviderIdSchema>;
 
+export const AgentTaskRoleSchema = z.enum([
+  'tutor_chat',
+  'primer_exposition',
+  'bridge_generation',
+  'structured_eval',
+  'curriculum_design',
+  'fast_decision',
+]);
+export type AgentTaskRole = z.infer<typeof AgentTaskRoleSchema>;
+
+export const ModelTierSchema = z.enum(['deep', 'balanced', 'lite']);
+export type ModelTier = z.infer<typeof ModelTierSchema>;
+
+export const ModelRoutingModeSchema = z.enum(['auto', 'manual']);
+export type ModelRoutingMode = z.infer<typeof ModelRoutingModeSchema>;
+
 export const DEFAULT_PROVIDER_MODELS: Record<ProviderId, string> = {
   mock: 'epistemic-mock-v1',
-  google: 'gemini-2.5-flash',
-  openrouter: 'anthropic/claude-sonnet-4',
+  google: 'gemini-4-hydrogen',
+  openrouter: 'openrouter/free',
   openai: 'gpt-4.1-mini',
   anthropic: 'claude-sonnet-4-20250514',
 };
@@ -33,6 +49,7 @@ export const DEFAULT_PROVIDER_MODELS: Record<ProviderId, string> = {
  */
 export const ProviderSettingsSchema = z.object({
   activeProvider: ProviderIdSchema.default('mock'),
+  routingMode: ModelRoutingModeSchema.default('auto'),
   models: z
     .object({
       mock: z.string().min(1).default(DEFAULT_PROVIDER_MODELS.mock),
