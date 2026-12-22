@@ -9,7 +9,7 @@ import {
   type TelemetrySource,
   type VisualBlockType,
 } from '../schema';
-import { createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel } from './provider';
 import { emitAgentUsage, estimateMockTokens, extractNormalizedUsage, nowMs } from './telemetry';
 
 export type TierModelMap = Record<ModelTier, string>;
@@ -399,6 +399,11 @@ export async function classifyVisualIntentFast(params: {
       modelId: activeModelId,
       apiKey: params.apiKey,
     });
+    const providerOptions = buildProviderOptions(
+      params.providerId,
+      activeModelId,
+      'fast_decision',
+    );
 
     const result = await generateText({
       model,
@@ -406,8 +411,9 @@ export async function classifyVisualIntentFast(params: {
         'Classify whether the learner request asks for or strongly benefits from one visual block. Reply with ONLY one lowercase word from: map, plot, diagram, timeline, none.',
       prompt: trimmed.slice(0, 240),
       temperature: 0,
-      maxOutputTokens: 24,
+      maxOutputTokens: 192,
       abortSignal: controller.signal,
+      ...(providerOptions ? { providerOptions } : {}),
     });
 
     emitAgentUsage({

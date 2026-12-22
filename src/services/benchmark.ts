@@ -290,6 +290,15 @@ export async function runRoutingBenchmark({
           signal,
           maxRetries: 1,
         });
+        const capturedEval = captured as LlmUsageEvent | null;
+        const evalFlags = [
+          capturedEval?.usedJsonFallback ? 'json-fallback' : 'structured',
+          capturedEval?.attempts && capturedEval.attempts > 1
+            ? `${capturedEval.attempts} attempts`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(', ');
         tasks.push(
           toTaskResult(
             'Rubric Eval',
@@ -297,7 +306,7 @@ export async function runRoutingBenchmark({
             evalRoute.modelId,
             captured,
             true,
-            `Q${diff.reasoningQuality}/4`,
+            `Q${diff.reasoningQuality}/4 (${evalFlags})`,
             performance.now() - start,
           ),
         );

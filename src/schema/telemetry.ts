@@ -31,6 +31,8 @@ export const LlmUsageEventSchema = z.object({
   totalTokens: z.number().int().min(0).optional(),
   latencyMs: z.number().int().min(0),
   ttftMs: z.number().int().min(0).optional(),
+  attempts: z.number().int().min(1).optional(),
+  usedJsonFallback: z.boolean().optional(),
   fallbackUsed: z.boolean().default(false),
   ok: z.boolean().default(true),
   errorLabel: z.string().max(160).optional(),

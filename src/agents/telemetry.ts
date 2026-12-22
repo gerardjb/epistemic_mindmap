@@ -95,6 +95,8 @@ export type EmitAgentUsageInput = {
   usage?: NormalizedTokenUsage;
   latencyMs: number;
   ttftMs?: number;
+  attempts?: number;
+  usedJsonFallback?: boolean;
   fallbackUsed?: boolean;
   ok: boolean;
   errorLabel?: string;
@@ -116,6 +118,8 @@ export function emitAgentUsage(input: EmitAgentUsageInput): LlmUsageEvent {
     ...(input.usage ?? {}),
     latencyMs: Math.max(0, Math.round(input.latencyMs)),
     ...(input.ttftMs !== undefined ? { ttftMs: Math.max(0, Math.round(input.ttftMs)) } : {}),
+    ...(input.attempts !== undefined ? { attempts: Math.max(1, Math.round(input.attempts)) } : {}),
+    ...(input.usedJsonFallback !== undefined ? { usedJsonFallback: input.usedJsonFallback } : {}),
     fallbackUsed: Boolean(input.fallbackUsed),
     ok: input.ok,
     ...(input.errorLabel ? { errorLabel: input.errorLabel.slice(0, 160) } : {}),

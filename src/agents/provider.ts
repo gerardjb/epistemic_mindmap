@@ -2,8 +2,8 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import type { LanguageModel } from 'ai';
-import { DEFAULT_PROVIDER_MODELS, type ProviderId } from '../schema';
+import type { LanguageModel, generateText } from 'ai';
+import { DEFAULT_PROVIDER_MODELS, type AgentTaskRole, type ProviderId } from '../schema';
 
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
@@ -25,13 +25,67 @@ export function resolveOpenRouterReferer(): string {
 const OPENROUTER_REASONING_MODEL_PATTERN =
   /(?:reason|think|nemotron|flint|deepseek-r|qwq|openrouter\/free|\bo1\b|\bo3\b|\bo4\b)/i;
 
+const GOOGLE_NO_THINKING_PATTERN = /(?:^gemini-2\.0-|decision|gemma)/i;
+const GOOGLE_BUDGET_FORMAT_PATTERN = /^gemini-2\.5-/i;
+const GOOGLE_MINIMAL_LEVEL_PATTERN = /flash-lite/i;
+
 /**
- * Keeps OpenRouter reasoning models (e.g., Nemotron, Flint, DeepSeek-R1, `openrouter/free`)
- * from spending thousands of hidden thinking tokens before emitting visible text, while
- * omitting the `reasoning` field on standard non-reasoning chat models (e.g., Gemma 4, Llama)
- * whose upstream endpoints may reject extra parameters.
+ * Builds model- and task-aware reasoning/thinking options:
+ * - **Google Gemini 3.x / 4.x / Hydrogen / Helium** (`thinkingFormat: "level"`): caps
+ *   thinking to `"low"` (or `"minimal"` on `flash-lite` intent gates) so models don't burn
+ *   1,000+ hidden thinking tokens and 6s+ TTFT on standard Socratic turns or rubric calls.
+ * - **Google Gemini 2.5** (`thinkingFormat: "budget"`): applies compact positive token budgets
+ *   (`0` on non-Pro intent gates, `128` on Pro intent gates, `256` on chat/primers, `512` on eval).
+ * - **OpenRouter reasoning models** (Nemotron, Flint, DeepSeek-R1, `openrouter/free`): sets
+ *   `reasoning.effort: "low"` while omitting the field on non-reasoning models (e.g., Gemma, Llama).
  */
-export function buildProviderOptions(providerId: ProviderId, modelId?: string) {
+type AiProviderOptions = Parameters<typeof generateText>[0]['providerOptions'];
+
+export function buildProviderOptions(
+  providerId: ProviderId,
+  modelId?: string,
+  taskRole: AgentTaskRole = 'tutor_chat',
+): AiProviderOptions {
+  if (providerId === 'google') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.google.defaultModel;
+    if (GOOGLE_NO_THINKING_PATTERN.test(resolvedModel)) {
+      return undefined;
+    }
+
+    if (GOOGLE_BUDGET_FORMAT_PATTERN.test(resolvedModel)) {
+      const isPro = /\bpro\b/i.test(resolvedModel);
+      const thinkingBudget =
+        taskRole === 'fast_decision'
+          ? isPro
+            ? 128
+            : 0
+          : taskRole === 'structured_eval' || taskRole === 'curriculum_design'
+            ? 512
+            : 256;
+      return {
+        google: {
+          thinkingConfig: {
+            thinkingBudget,
+          },
+        },
+      };
+    }
+
+    // Gemini 3.x / 4.x / Hydrogen / Helium use `thinkingLevel`
+    const thinkingLevel =
+      taskRole === 'fast_decision' && GOOGLE_MINIMAL_LEVEL_PATTERN.test(resolvedModel)
+        ? ('minimal' as const)
+        : ('low' as const);
+
+    return {
+      google: {
+        thinkingConfig: {
+          thinkingLevel,
+        },
+      },
+    };
+  }
+
   if (providerId === 'openrouter') {
     const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openrouter.defaultModel;
     if (OPENROUTER_REASONING_MODEL_PATTERN.test(resolvedModel)) {

@@ -427,7 +427,11 @@ export async function generateRemediationPlan(
         apiKey: options.apiKey,
       });
 
-      const providerOptions = buildProviderOptions(options.providerId, activeModelId);
+      const providerOptions = buildProviderOptions(
+        options.providerId,
+        activeModelId,
+        'curriculum_design',
+      );
       let lastError: unknown;
       let useJsonTextFallback = options.providerId === 'openrouter';
 

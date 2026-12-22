@@ -284,7 +284,7 @@ export async function evaluateSessionTranscript({
             : '';
 
         try {
-          const providerOptions = buildProviderOptions(providerId, activeModelId);
+          const providerOptions = buildProviderOptions(providerId, activeModelId, 'structured_eval');
           if (!useJsonTextFallback) {
             const result = await generateText({
               model,
@@ -309,6 +309,8 @@ export async function evaluateSessionTranscript({
               source: telemetrySource,
               usage: extractNormalizedUsage(result.usage),
               latencyMs: nowMs() - startedAt,
+              attempts: attempt,
+              usedJsonFallback: false,
               fallbackUsed,
               ok: true,
               onUsage,
@@ -339,6 +341,8 @@ export async function evaluateSessionTranscript({
             source: telemetrySource,
             usage: extractNormalizedUsage(fallbackResult.usage),
             latencyMs: nowMs() - startedAt,
+            attempts: attempt,
+            usedJsonFallback: true,
             fallbackUsed,
             ok: true,
             onUsage,
