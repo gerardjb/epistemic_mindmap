@@ -3,12 +3,14 @@ import {
   ArrowLeft,
   Compass,
   Download,
+  Flame,
   Moon,
   MoreVertical,
   Orbit,
   Settings2,
   Sparkles,
   Sun,
+  Trophy,
   Upload,
   Users,
   X,
@@ -17,6 +19,7 @@ import { ChallengeDrawer } from './components/ChallengeDrawer';
 import { CreateSpaceModal } from './components/CreateSpaceModal';
 import { ExploreTopicBar, type DistalTopicNudge } from './components/ExploreTopicBar';
 import { KnowledgeCloud } from './components/KnowledgeCloud';
+import { NextQuestCard } from './components/NextQuestCard';
 import { NodeInspector } from './components/NodeInspector';
 import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
@@ -69,6 +72,8 @@ export function App() {
     graphSummaries,
     spaceLinks,
     constellation,
+    gamificationSummary,
+    effectiveGamificationLevel,
     activeGraph,
     nodeMetrics,
     summaryStats,
@@ -90,6 +95,7 @@ export function App() {
     clearStatusNotice,
     setSocraticStrict,
     setCrossSpaceAnchorsEnabled,
+    setGamificationLevel,
     selectProfile,
     createProfile,
     deleteProfile,
@@ -368,6 +374,30 @@ export function App() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {effectiveGamificationLevel !== 'off' && (
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/90 px-2 py-1.5 text-xs font-semibold text-amber-900 shadow-xs transition hover:bg-amber-100 sm:px-2.5 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200 dark:hover:bg-amber-900/50"
+              title={`Thinking Streak: ${gamificationSummary.streak.currentStreakDays}d · Epistemic Medals: ${gamificationSummary.unlockedMedalCount}/${gamificationSummary.totalMedalCount}`}
+              aria-label={`Open Explorer progress: ${gamificationSummary.streak.currentStreakDays} day streak and ${gamificationSummary.unlockedMedalCount} of ${gamificationSummary.totalMedalCount} medals`}
+            >
+              <span className="inline-flex items-center gap-0.5">
+                <Flame className="h-3.5 w-3.5 text-orange-500" />
+                <span className="font-mono text-[11px]">
+                  {gamificationSummary.streak.currentStreakDays}d
+                </span>
+              </span>
+              <span className="text-amber-400 dark:text-amber-600">·</span>
+              <span className="inline-flex items-center gap-0.5">
+                <Trophy className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
+                <span className="font-mono text-[11px]">
+                  {gamificationSummary.unlockedMedalCount}/{gamificationSummary.totalMedalCount}
+                </span>
+              </span>
+            </button>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -657,6 +687,15 @@ export function App() {
                 onOpenSettings={() => setIsSettingsOpen(true)}
               />
             )}
+            {!isChallengeOpen && !isPrimerOpen && (
+              <NextQuestCard
+                summary={gamificationSummary}
+                level={effectiveGamificationLevel}
+                onStartChallenge={openChallengeForNode}
+                onOpenPrimer={openPrimerForNode}
+                onSelectNode={selectNode}
+              />
+            )}
           </div>
         )}
 
@@ -821,6 +860,9 @@ export function App() {
         profileGraphs={graphs}
         activeGraph={activeGraph}
         starterCartridges={starterCartridges}
+        gamificationSummary={gamificationSummary}
+        effectiveGamificationLevel={effectiveGamificationLevel}
+        onUpdateGamificationLevel={setGamificationLevel}
         onSelectProfile={(profileId) => void selectProfile(profileId)}
         onCreateProfile={createProfile}
         onDeleteProfile={deleteProfile}

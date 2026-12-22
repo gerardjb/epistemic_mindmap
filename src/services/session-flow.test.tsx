@@ -1185,4 +1185,86 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.spaceLinks[0]?.profileId).toBe(restoredProfile.profileId);
     expect(latestAtlas.crossSpaceAnchorsEnabled).toBe(false);
   });
+
+  it('tracks live thinking streak, Epistemic Medals, Next Quest priority, and persisted gamificationLevel across sessions', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // Starter ML atlas has decayed REVIEW nodes -> Next Quest prioritizes the most urgent Memory Rescue
+    expect(latestAtlas.gamificationSummary.nextQuest?.kind).toBe('memory_rescue');
+    const urgentNodeId = latestAtlas.gamificationSummary.nextQuest!.nodeId;
+    expect(latestAtlas.nodeMetrics.get(urgentNodeId)?.visualCategory).toBe('VISITED_REVIEW_DUE');
+    expect(latestAtlas.gamificationSummary.streak.currentStreakDays).toBe(0);
+
+    // Complete a Challenge session on the recommended urgent Memory Rescue node
+    await act(async () => {
+      latestAtlas.openChallengeForNode(urgentNodeId);
+    });
+    await flushPromises(3);
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    const sendButton = container.querySelector(
+      'button[aria-label="Send response"]',
+    ) as HTMLButtonElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(
+        textarea,
+        'Because regularization penalizes large weights and constrains model complexity, it reduces variance on unseen test data at the cost of a small increase in bias.',
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton.click();
+    });
+    await flushPromises(3);
+
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    )!;
+    await act(async () => {
+      evalButton.click();
+    });
+    await flushPromises(4);
+
+    // Streak increments to 1d, memory_guardian & causal_key medals progress/unlock, and Next Quest advances off urgentNodeId
+    expect(latestAtlas.gamificationSummary.streak.currentStreakDays).toBe(1);
+    expect(latestAtlas.gamificationSummary.rescuedReviewCount).toBe(1);
+    expect(
+      latestAtlas.gamificationSummary.medals.find((m) => m.id === 'causal_key')?.unlocked,
+    ).toBe(true);
+    expect(
+      latestAtlas.gamificationSummary.medals.find((m) => m.id === 'memory_guardian')
+        ?.progressCurrent,
+    ).toBe(1);
+    expect(latestAtlas.gamificationSummary.nextQuest?.nodeId).not.toBe(urgentNodeId);
+
+    // Profile gamificationLevel persists cleanly via setGamificationLevel
+    await act(async () => {
+      await latestAtlas.setGamificationLevel('subtle');
+    });
+    await flushPromises(2);
+    expect(latestAtlas.effectiveGamificationLevel).toBe('subtle');
+    const persistedProfiles = await store.listProfiles();
+    const persistedActive = persistedProfiles.find(
+      (p) => p.profileId === latestAtlas.activeProfile.profileId,
+    );
+    expect(persistedActive?.gamificationLevel).toBe('subtle');
+  });
 });
