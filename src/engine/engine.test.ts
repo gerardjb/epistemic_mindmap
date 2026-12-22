@@ -6,6 +6,7 @@ import {
   type CartographerDiff,
   type KnowledgeGraph,
   type KnowledgeNode,
+  type SessionRecord,
   type SpaceLink,
 } from '../schema';
 import {
@@ -24,13 +25,18 @@ import {
   applyCartographerDiffToGraph,
   assessTopicFitInGraph,
   buildSpaceConstellation,
+  computeCalibrationSummary,
+  computeDomainMastery,
   computeEffectiveLinkDistancePx,
+  computeFogVisibility,
+  computeGamificationSummary,
   computeGraphCentroid,
   computeGraphMetrics,
   computeLinkDistancePx,
   computeNodeSemanticDistance,
   computeRadialTargetRadiusPx,
   computeRetentionProbability,
+  computeStreakSummary,
   computeVisitedCenterOfMass,
   cosineSimilarity,
   determineSessionMode,
@@ -39,8 +45,10 @@ import {
   mergeNodeEmbeddingsIntoGraph,
   needsReview,
   removeNodeFromGraph,
+  resolveEffectiveGamificationLevel,
   selectAnchorNodes,
   selectCrossSpaceAnchors,
+  selectNextQuest,
   semanticDistanceFromVectors,
 } from './index';
 
@@ -1104,5 +1112,279 @@ describe('topology engine: cosine projection and mode routing', () => {
     expect(borrowed).toHaveLength(1);
     expect(borrowed[0]?.label).toBe('Polynomial Factoring (Polynomial Foundations)');
     expect(borrowed.some((a) => a.label.includes('Carthage'))).toBe(false);
+  });
+});
+
+describe('Deterministic epistemic gamification engine', () => {
+  function makeSession(overrides: Partial<SessionRecord> & { id: string; completedAt: string }): SessionRecord {
+    return {
+      profileId: 'p1',
+      graphId: 'g1',
+      targetNodeId: 'n1',
+      mode: 'SCAFFOLD',
+      providerId: 'mock',
+      messages: [],
+      diff: {
+        targetNodeId: overrides.targetNodeId ?? 'n1',
+        reasoningQuality: 3,
+        demonstratedCausalReasoning: true,
+        usedMultipleChoiceOnly: false,
+        evidenceSummary: 'Clear causal explanation.',
+        misconceptionsDetected: [],
+        resolvedMisconceptions: [],
+        proposedAdjacentNodes: [],
+      },
+      ...overrides,
+    };
+  }
+
+  it('defaults gamificationLevel to full for youth profiles and subtle for adults while honoring explicit overrides', () => {
+    expect(resolveEffectiveGamificationLevel({ audienceLevel: 'child_elementary' })).toBe('full');
+    expect(resolveEffectiveGamificationLevel({ audienceLevel: 'youth_middle_high' })).toBe('full');
+    expect(resolveEffectiveGamificationLevel({ audienceLevel: 'adult_general' })).toBe('subtle');
+    expect(resolveEffectiveGamificationLevel({ audienceLevel: 'adult_expert' })).toBe('subtle');
+    expect(
+      resolveEffectiveGamificationLevel({
+        audienceLevel: 'adult_expert',
+        gamificationLevel: 'full',
+      }),
+    ).toBe('full');
+    expect(
+      resolveEffectiveGamificationLevel({
+        audienceLevel: 'child_elementary',
+        gamificationLevel: 'off',
+      }),
+    ).toBe('off');
+  });
+
+  it('computes forgiving thinking streaks with 1 automatic Grace Day per 5 active study days', () => {
+    const now = new Date('2026-12-22T12:00:00Z');
+    // 5 active days with a 1-day skipped gap on Dec 20 (still survives via 1 earned Grace Day!)
+    const sessions: SessionRecord[] = [
+      makeSession({ id: 's1', completedAt: '2026-12-16T10:00:00Z' }),
+      makeSession({ id: 's2', completedAt: '2026-12-17T10:00:00Z' }),
+      makeSession({ id: 's3', completedAt: '2026-12-18T10:00:00Z' }),
+      makeSession({ id: 's4', completedAt: '2026-12-19T10:00:00Z' }),
+      makeSession({ id: 's5', completedAt: '2026-12-21T10:00:00Z' }),
+      makeSession({ id: 's6', completedAt: '2026-12-22T09:00:00Z' }),
+    ];
+
+    const summary = computeStreakSummary(sessions, now);
+    expect(summary.activeDaysTotal).toBe(6);
+    expect(summary.completedToday).toBe(true);
+    expect(summary.currentStreakDays).toBe(6);
+    expect(summary.bestStreakDays).toBe(6);
+    expect(summary.graceDaysAvailable).toBe(0);
+  });
+
+  it('computes epistemic medals, confidence calibration, domain mastery, Next Quest priority, and Fog-of-War visibility', () => {
+    const now = new Date('2026-12-22T12:00:00Z');
+    const graph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'g1',
+      title: 'ML Foundations',
+      description: '',
+      defaultAudienceLevel: 'adult_expert',
+      nodes: [
+        {
+          id: 'n_mastered',
+          label: 'Vectors',
+          summary: 'Linear spaces.',
+          domain: 'Foundations',
+          embedding: [1, 0, 0],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.9,
+            stabilityDays: 30,
+            lastReviewed: '2026-12-21T12:00:00Z',
+            evidenceCount: 3,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'n_decayed',
+          label: 'Chain Rule',
+          summary: 'Derivative composition.',
+          domain: 'Calculus',
+          embedding: [0.9, 0.4, 0],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.84,
+            stabilityDays: 3,
+            lastReviewed: '2026-11-01T12:00:00Z',
+            evidenceCount: 2,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'n_scaffold',
+          label: 'Dot Product Attention',
+          summary: 'Query-key dot products.',
+          domain: 'Transformers',
+          embedding: [0.95, 0.25, 0],
+          status: 'UNVISITED',
+          proficiency: {
+            score: 0,
+            stabilityDays: 0,
+            lastReviewed: null,
+            evidenceCount: 0,
+            hasCausalExplanation: false,
+          },
+          misconceptions: [],
+        },
+        {
+          id: 'n_far',
+          label: 'Diffusion Score Matching',
+          summary: 'Score-based generative SDEs.',
+          domain: 'Generative',
+          embedding: [0, 0, 1],
+          status: 'UNVISITED',
+          proficiency: {
+            score: 0,
+            stabilityDays: 0,
+            lastReviewed: null,
+            evidenceCount: 0,
+            hasCausalExplanation: false,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [
+        { source: 'n_mastered', target: 'n_scaffold', relation: 'prerequisite', weight: 0.8 },
+        { source: 'n_scaffold', target: 'n_far', relation: 'extends', weight: 0.6 },
+      ],
+    };
+
+    const secondGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'g2',
+      title: 'Algebra Foundations',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: [
+        {
+          id: 'alg_basics',
+          label: 'Linear Equations',
+          summary: 'Solving ax+b=c.',
+          domain: 'Basics',
+          status: 'VISITED',
+          proficiency: {
+            score: 0.88,
+            stabilityDays: 14,
+            lastReviewed: '2026-12-21T12:00:00Z',
+            evidenceCount: 2,
+            hasCausalExplanation: true,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [],
+    };
+
+    const metrics = computeGraphMetrics(graph, now);
+    const sessions: SessionRecord[] = [
+      makeSession({
+        id: 's_myth',
+        completedAt: '2026-12-22T10:00:00Z',
+        mode: 'REVIEW',
+        selfConfidence: 'solid',
+        diff: {
+          targetNodeId: 'n_mastered',
+          reasoningQuality: 4,
+          demonstratedCausalReasoning: true,
+          usedMultipleChoiceOnly: false,
+          evidenceSummary: 'Synthesized edge cases.',
+          misconceptionsDetected: [],
+          resolvedMisconceptions: ['confused norm with dot product'],
+          proposedAdjacentNodes: [],
+        },
+      }),
+      makeSession({
+        id: 's_cal_guess',
+        completedAt: '2026-12-22T11:00:00Z',
+        selfConfidence: 'guessing',
+        diff: {
+          targetNodeId: 'n_decayed',
+          reasoningQuality: 2,
+          demonstratedCausalReasoning: false,
+          usedMultipleChoiceOnly: false,
+          evidenceSummary: 'Honest partial intuition.',
+          misconceptionsDetected: [],
+          resolvedMisconceptions: [],
+          proposedAdjacentNodes: [],
+        },
+      }),
+      makeSession({
+        id: 's_cal_intuition',
+        completedAt: '2026-12-22T11:30:00Z',
+        selfConfidence: 'intuition',
+        diff: {
+          targetNodeId: 'n_mastered',
+          reasoningQuality: 3,
+          demonstratedCausalReasoning: true,
+          usedMultipleChoiceOnly: false,
+          evidenceSummary: 'Accurate causal explanation.',
+          misconceptionsDetected: [],
+          resolvedMisconceptions: [],
+          proposedAdjacentNodes: [],
+        },
+      }),
+    ];
+
+    const links: SpaceLink[] = [
+      {
+        id: 'sl_1',
+        profileId: 'p1',
+        sourceGraphId: 'g2',
+        targetGraphId: 'g1',
+        targetNodeId: 'n_mastered',
+        relation: 'remediates',
+        createdAt: '2026-12-20T10:00:00Z',
+      },
+    ];
+
+    // Calibration: all 3 rated sessions honestly matched rubric quality
+    const calibration = computeCalibrationSummary(sessions);
+    expect(calibration).toEqual({
+      ratedSessions: 3,
+      calibratedSessions: 3,
+      calibrationRate: 1,
+    });
+
+    // Domain mastery: Foundations (1/1 mastered) is charted
+    const domains = computeDomainMastery(graph, metrics);
+    expect(domains.find((d) => d.domain === 'Foundations')?.isCharted).toBe(true);
+
+    // Next Quest prioritizes urgent Memory Rescue on decayed node first
+    const quest = selectNextQuest(graph, metrics);
+    expect(quest?.kind).toBe('memory_rescue');
+    expect(quest?.nodeId).toBe('n_decayed');
+
+    // Fog of War illuminates visited nodes, reveals 1-hop scaffold neighbor, and fogs distant 2-hop frontier
+    const fog = computeFogVisibility(graph, metrics);
+    expect(fog.n_mastered).toBe('illuminated');
+    expect(fog.n_scaffold).toBe('visible');
+    expect(fog.n_far).toBe('fogged');
+
+    // Full summary unlocks Causal Key, Mythbuster, Memory Guardian, Deep Transfer,
+    // Foundations Climber, Constellation Navigator, and Calibrated Thinker
+    const summary = computeGamificationSummary({
+      activeGraph: graph,
+      allGraphs: [graph, secondGraph],
+      nodeMetrics: metrics,
+      sessions,
+      spaceLinks: links,
+      now,
+    });
+    const unlockedIds = new Set(summary.medals.filter((m) => m.unlocked).map((m) => m.id));
+    expect(unlockedIds.has('causal_key')).toBe(true);
+    expect(unlockedIds.has('mythbuster')).toBe(true);
+    expect(unlockedIds.has('memory_guardian')).toBe(true);
+    expect(unlockedIds.has('deep_transfer')).toBe(true);
+    expect(unlockedIds.has('foundations_climber')).toBe(true);
+    expect(unlockedIds.has('constellation_navigator')).toBe(true);
+    expect(unlockedIds.has('calibrated_thinker')).toBe(true);
   });
 });

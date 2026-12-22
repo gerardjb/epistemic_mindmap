@@ -24,6 +24,7 @@ import type {
   ChatMessage,
   ProviderId,
   RemediationSpaceSuggestion,
+  SelfConfidence,
   SessionContext,
   SessionMode,
 } from '../schema';
@@ -81,6 +82,7 @@ export type ChallengeDrawerProps = {
     messages: readonly ChatMessage[];
     mode: SessionMode;
     providerId: ProviderId;
+    selfConfidence?: SelfConfidence;
   }) => Promise<SessionEvaluationOutcome>;
   onAddCandidates: (targetNodeId: string, candidates: readonly CandidateNode[]) => Promise<unknown>;
   onAddPrerequisiteChain?: (
@@ -93,7 +95,7 @@ export type ChallengeDrawerProps = {
   onClose: () => void;
 };
 
-type ConfidenceLevel = 'guessing' | 'intuition' | 'solid';
+type ConfidenceLevel = SelfConfidence;
 
 const CONFIDENCE_OPTIONS: Array<{ id: ConfidenceLevel; label: string }> = [
   { id: 'guessing', label: 'Guessing' },
@@ -136,6 +138,7 @@ export function ChallengeDrawer({
 }: ChallengeDrawerProps) {
   const [draft, setDraft] = useState('');
   const [confidence, setConfidence] = useState<ConfidenceLevel | null>(null);
+  const lastConfidenceRef = useRef<ConfidenceLevel | null>(null);
   const [addingCandidateId, setAddingCandidateId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -205,9 +208,10 @@ export function ChallengeDrawer({
     });
   };
 
-  // Stop active mic when switching target node
+  // Stop active mic and reset recorded self-confidence when switching target node
   useEffect(() => {
     stopListening();
+    lastConfidenceRef.current = null;
   }, [activeContext.targetNode.id, stopListening]);
 
   const modeStyle = MODE_STYLE[activeContext.sessionMode];
@@ -239,6 +243,9 @@ export function ChallengeDrawer({
     const confidenceTag = confidence
       ? `[Self-assessed confidence: ${CONFIDENCE_OPTIONS.find((c) => c.id === confidence)?.label}] `
       : '';
+    if (confidence) {
+      lastConfidenceRef.current = confidence;
+    }
     setDraft('');
     setConfidence(null);
     await sendMessage(`${confidenceTag}${trimmed}`);
@@ -847,7 +854,9 @@ export function ChallengeDrawer({
 
             <button
               type="button"
-              onClick={() => void completeAndEvaluate()}
+              onClick={() =>
+                void completeAndEvaluate(confidence ?? lastConfidenceRef.current ?? undefined)
+              }
               disabled={userTurnCount === 0 || isStreaming || isEvaluating}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-400"
             >

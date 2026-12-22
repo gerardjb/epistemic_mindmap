@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GamificationLevelSchema } from './gamification';
 import {
   AudienceLevelSchema,
   GraphSchema,
@@ -30,6 +31,8 @@ export const BackupProfileHeaderSchema = z.object({
   audienceLevel: AudienceLevelSchema,
   socraticStrict: z.boolean().default(true),
   crossSpaceAnchorsEnabled: z.boolean().default(true),
+  gamificationLevel: GamificationLevelSchema.optional(),
+  fogOfWarEnabled: z.boolean().default(false),
   activeGraphId: z.string().min(1),
 });
 export type BackupProfileHeader = z.infer<typeof BackupProfileHeaderSchema>;
@@ -72,6 +75,10 @@ export function serializeProfileBackup(input: {
       audienceLevel: input.profile.audienceLevel,
       socraticStrict: input.profile.socraticStrict,
       crossSpaceAnchorsEnabled: input.profile.crossSpaceAnchorsEnabled,
+      ...(input.profile.gamificationLevel
+        ? { gamificationLevel: input.profile.gamificationLevel }
+        : {}),
+      fogOfWarEnabled: input.profile.fogOfWarEnabled,
       activeGraphId: validGraphIds.has(input.profile.activeGraphId)
         ? input.profile.activeGraphId
         : strippedGraphs[0]!.id,

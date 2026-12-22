@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GamificationLevelSchema } from './gamification';
 
 export const CURRENT_SCHEMA_VERSION = 1 as const;
 export const MAX_CARTRIDGE_NODES = 1000 as const;
@@ -53,6 +54,8 @@ export const ProfileMetadataSchema = z.object({
   audienceLevel: AudienceLevelSchema,
   socraticStrict: z.boolean().default(true),
   crossSpaceAnchorsEnabled: z.boolean().default(true),
+  gamificationLevel: GamificationLevelSchema.optional(),
+  fogOfWarEnabled: z.boolean().default(false),
   activeGraphId: z.string().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

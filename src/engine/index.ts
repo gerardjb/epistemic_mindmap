@@ -3,3 +3,4 @@ export * from './topology';
 export * from './embedderProtocol';
 export * from './mathExpression';
 export * from './constellation';
+export * from './gamification';
