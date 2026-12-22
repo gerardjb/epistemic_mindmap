@@ -38,8 +38,8 @@ export const DEFAULT_PROVIDER_MODELS: Record<ProviderId, string> = {
   mock: 'epistemic-mock-v1',
   google: 'gemini-4-hydrogen',
   openrouter: 'openrouter/free',
-  openai: 'gpt-4.1-mini',
-  anthropic: 'claude-sonnet-4-20250514',
+  openai: 'gpt-6.2-terra',
+  anthropic: 'claude-sonnet-4-5',
 };
 
 /**

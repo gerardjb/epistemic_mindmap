@@ -529,16 +529,26 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     expect(buildProviderOptions('google', 'gemini-decision-2', 'fast_decision')).toBeUndefined();
     expect(buildProviderOptions('google', 'gemini-2.0-flash', 'tutor_chat')).toBeUndefined();
 
-    // OpenAI reasoning effort & custom-temperature gating
-    expect(buildProviderOptions('openai', 'gpt-5-mini', 'tutor_chat')).toEqual({
+    // OpenAI reasoning effort (medium for deep eval/curriculum, low for chat/lite) & custom-temperature gating
+    expect(buildProviderOptions('openai', 'gpt-6.2-terra', 'tutor_chat')).toEqual({
+      openai: { reasoningEffort: 'low' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-6.2-terra', 'structured_eval')).toEqual({
+      openai: { reasoningEffort: 'medium' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-6.2-terra', 'curriculum_design')).toEqual({
+      openai: { reasoningEffort: 'medium' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-6.1-luna', 'fast_decision')).toEqual({
       openai: { reasoningEffort: 'low' },
     });
     expect(buildProviderOptions('openai', 'o4-mini', 'structured_eval')).toEqual({
-      openai: { reasoningEffort: 'low' },
+      openai: { reasoningEffort: 'medium' },
     });
     expect(buildProviderOptions('openai', 'gpt-4.1-mini', 'tutor_chat')).toBeUndefined();
     expect(buildProviderOptions('openai', 'gpt-5-chat-latest', 'tutor_chat')).toBeUndefined();
-    expect(supportsCustomTemperature('openai', 'gpt-5-mini')).toBe(false);
+    expect(supportsCustomTemperature('openai', 'gpt-6.2-terra')).toBe(false);
+    expect(supportsCustomTemperature('openai', 'gpt-6.1-luna')).toBe(false);
     expect(supportsCustomTemperature('openai', 'o4-mini')).toBe(false);
     expect(supportsCustomTemperature('openai', 'gpt-4.1-mini')).toBe(true);
     expect(supportsCustomTemperature('openai', 'gpt-5-chat-latest')).toBe(true);
@@ -951,7 +961,25 @@ describe('Task-Based Model Router & Automatic Tier Fallback', () => {
       lite: 'gemini-4.0-flash-lite',
     });
 
-    // OpenAI ascending catalog: picks newest flagship/mini/nano and excludes specialty/pro/codex
+    // OpenAI Terra/Luna catalog: picks newest Terra for deep & balanced and newest Luna for lite
+    const openAiTerraLunaCatalog = [
+      'gpt-5.6-luna',
+      'gpt-5.6-terra',
+      'gpt-6-luna',
+      'gpt-6-sol',
+      'gpt-6.1-luna',
+      'gpt-6.1-terra',
+      'gpt-6.2-astra',
+      'gpt-6.2-sol',
+      'gpt-6.2-terra',
+    ];
+    expect(resolveTierModelsForProvider('openai', openAiTerraLunaCatalog)).toEqual({
+      deep: 'gpt-6.2-terra',
+      balanced: 'gpt-6.2-terra',
+      lite: 'gpt-6.1-luna',
+    });
+
+    // OpenAI fallback catalog (without Terra/Luna): picks newest flagship/mini/nano and excludes pro/codex
     const openAiCatalog = [
       'gpt-4.1',
       'gpt-4.1-mini',

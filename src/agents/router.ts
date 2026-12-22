@@ -51,14 +51,14 @@ const STATIC_TIER_DEFAULTS: Record<ProviderId, TierModelMap> = {
     lite: 'openrouter/free',
   },
   openai: {
-    deep: 'gpt-4.1',
-    balanced: 'gpt-4.1-mini',
-    lite: 'gpt-4.1-nano',
+    deep: 'gpt-6.2-terra',
+    balanced: 'gpt-6.2-terra',
+    lite: 'gpt-6.1-luna',
   },
   anthropic: {
-    deep: 'claude-sonnet-4-20250514',
-    balanced: 'claude-sonnet-4-20250514',
-    lite: 'claude-3-5-haiku-latest',
+    deep: 'claude-sonnet-4-5',
+    balanced: 'claude-sonnet-4-5',
+    lite: 'claude-haiku-4-5',
   },
 };
 
@@ -192,14 +192,17 @@ export function resolveTierModelsForProvider(
 
     const balanced =
       findBestCatalogMatch(openAiCatalog, [
-        /^gpt-\d+(?:\.\d+)*-mini(?=$|-\d{4})/i,
         /^gpt-\d+(?:\.\d+)*-terra(?=$|-\d{4})/i,
+        /\bterra\b/i,
+        /^gpt-\d+(?:\.\d+)*-mini(?=$|-\d{4})/i,
         /^gpt-4o-mini/i,
         /\bmini\b/i,
       ]) ?? defaults.balanced;
 
     const deep =
       findBestCatalogMatch(openAiCatalog, [
+        /^gpt-\d+(?:\.\d+)*-terra(?=$|-\d{4})/i,
+        /\bterra\b/i,
         /^gpt-\d+(?:\.\d+)*(?=$|-\d{4})/i,
         /^gpt-\d+(?:\.\d+)*-(?:sol|astra)(?=$|-\d{4})/i,
         /^gpt-4o(?=$|-\d{4})/i,
@@ -207,8 +210,9 @@ export function resolveTierModelsForProvider(
 
     const lite =
       findBestCatalogMatch(openAiCatalog, [
-        /^gpt-\d+(?:\.\d+)*-nano(?=$|-\d{4})/i,
         /^gpt-\d+(?:\.\d+)*-luna(?=$|-\d{4})/i,
+        /\bluna\b/i,
+        /^gpt-\d+(?:\.\d+)*-nano(?=$|-\d{4})/i,
         /\bnano\b/i,
       ]) ?? balanced;
 
@@ -279,10 +283,16 @@ export function resolveModelForTask(params: {
         ? [tiers.lite, tiers.deep]
         : [tiers.balanced];
 
-  // For Google, append universally available Gemini 2.5 stable IDs as a final safety net
-  // if the user hasn't refreshed discovery yet and a preview slug isn't enabled on their key.
-  if (params.providerId === 'google' && (!params.discoveredModelIds || params.discoveredModelIds.length === 0)) {
-    rawFallbacks.push('gemini-2.5-flash', 'gemini-2.5-flash-lite');
+  // Append universally available fallback IDs as a final safety net if the user hasn't
+  // refreshed discovery yet and a newer preview slug isn't enabled on their key.
+  if (!params.discoveredModelIds || params.discoveredModelIds.length === 0) {
+    if (params.providerId === 'google') {
+      rawFallbacks.push('gemini-2.5-flash', 'gemini-2.5-flash-lite');
+    } else if (params.providerId === 'openai') {
+      rawFallbacks.push('gpt-6.1-terra', 'gpt-6-luna', 'gpt-4.1-mini');
+    } else if (params.providerId === 'anthropic') {
+      rawFallbacks.push('claude-sonnet-4-20250514', 'claude-3-5-haiku-latest');
+    }
   }
 
   const fallbackModelIds = Array.from(new Set(rawFallbacks)).filter((id) => id && id !== primary);

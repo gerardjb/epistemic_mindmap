@@ -110,9 +110,11 @@ export function buildProviderOptions(
       OPENAI_REASONING_MODEL_PATTERN.test(resolvedModel) &&
       !OPENAI_CHAT_NON_REASONING_PATTERN.test(resolvedModel)
     ) {
+      const reasoningEffort =
+        taskRole === 'structured_eval' || taskRole === 'curriculum_design' ? 'medium' : 'low';
       return {
         openai: {
-          reasoningEffort: 'low',
+          reasoningEffort,
         },
       };
     }
@@ -219,10 +221,10 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
     label: 'OpenAI',
     shortLabel: 'OpenAI',
     description:
-      'Direct browser calls to OpenAI with automatic task-tiered routing (Flagship / Mini / Nano).',
+      'Direct browser calls to OpenAI with task-tiered routing (Terra medium/low + Luna low).',
     requiresApiKey: true,
     defaultModel: DEFAULT_PROVIDER_MODELS.openai,
-    suggestedModels: ['gpt-5-mini', 'gpt-5', 'gpt-5-nano', 'gpt-4.1-mini', 'gpt-4.1'],
+    suggestedModels: ['gpt-6.2-terra', 'gpt-6.1-terra', 'gpt-6.1-luna', 'gpt-6-luna', 'gpt-5-mini'],
     keyPlaceholder: 'sk-...',
     docsHint: 'Stored strictly in browser localStorage; never exported in cartridges.',
   },
