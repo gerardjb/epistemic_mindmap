@@ -28,6 +28,10 @@ const OPENROUTER_REASONING_MODEL_PATTERN =
 const OPENAI_REASONING_MODEL_PATTERN = /^(?:gpt-[56](?:\b|[.-])|o[134](?:\b|-))/i;
 const OPENAI_CHAT_NON_REASONING_PATTERN = /-chat-latest$/i;
 
+const ANTHROPIC_ADAPTIVE_EFFORT_PATTERN =
+  /^claude-(?:(?:opus|sonnet|haiku|fable)-(?:[5-9]|\d{2})(?:\b|-)|(?:opus|sonnet)-4-[6-9](?:\b|-))/i;
+const ANTHROPIC_NO_SAMPLING_PATTERN = /^claude-(?:opus|sonnet|haiku|fable)-(?:[5-9]|\d{2})(?:\b|-)/i;
+
 const GOOGLE_NO_THINKING_PATTERN = /(?:^gemini-2\.0-|decision|gemma)/i;
 const GOOGLE_BUDGET_FORMAT_PATTERN = /^gemini-2\.5-/i;
 const GOOGLE_MINIMAL_LEVEL_PATTERN = /flash-lite/i;
@@ -35,14 +39,20 @@ const GOOGLE_MINIMAL_LEVEL_PATTERN = /flash-lite/i;
 type AiProviderOptions = Parameters<typeof generateText>[0]['providerOptions'];
 
 /**
- * Returns `false` for OpenAI reasoning models (`gpt-5*`, `gpt-6*`, `o1`/`o3`/`o4*`)
- * that reject custom `temperature` values when reasoning effort is enabled.
+ * Returns `false` for reasoning/adaptive-thinking models that reject custom `temperature`
+ * values (OpenAI `gpt-5*`/`gpt-6*`/`o1`/`o3`/`o4*` and Anthropic Claude 5.x+).
  */
 export function supportsCustomTemperature(providerId: ProviderId, modelId?: string): boolean {
-  if (providerId !== 'openai') return true;
-  const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openai.defaultModel;
-  if (OPENAI_CHAT_NON_REASONING_PATTERN.test(resolvedModel)) return true;
-  return !OPENAI_REASONING_MODEL_PATTERN.test(resolvedModel);
+  if (providerId === 'openai') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openai.defaultModel;
+    if (OPENAI_CHAT_NON_REASONING_PATTERN.test(resolvedModel)) return true;
+    return !OPENAI_REASONING_MODEL_PATTERN.test(resolvedModel);
+  }
+  if (providerId === 'anthropic') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.anthropic.defaultModel;
+    return !ANTHROPIC_NO_SAMPLING_PATTERN.test(resolvedModel);
+  }
+  return true;
 }
 
 /**
@@ -122,16 +132,24 @@ export function buildProviderOptions(
   }
 
   if (providerId === 'anthropic') {
-    if (taskRole === 'fast_decision') {
-      return undefined;
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.anthropic.defaultModel;
+    const supportsEffort = ANTHROPIC_ADAPTIVE_EFFORT_PATTERN.test(resolvedModel);
+    const effort =
+      taskRole === 'structured_eval' || taskRole === 'curriculum_design'
+        ? ('medium' as const)
+        : ('low' as const);
+
+    const anthropicOpts: Record<string, unknown> = {};
+    if (taskRole !== 'fast_decision') {
+      anthropicOpts.cacheControl = { type: 'ephemeral' };
     }
-    return {
-      anthropic: {
-        cacheControl: {
-          type: 'ephemeral',
-        },
-      },
-    };
+    if (supportsEffort) {
+      anthropicOpts.effort = effort;
+    }
+
+    return Object.keys(anthropicOpts).length > 0
+      ? ({ anthropic: anthropicOpts } as AiProviderOptions)
+      : undefined;
   }
 
   if (providerId === 'openrouter') {
@@ -233,14 +251,15 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
     label: 'Anthropic Claude',
     shortLabel: 'Claude',
     description:
-      'Direct browser calls to Claude with Sonnet/Haiku tier routing and ephemeral prompt caching.',
+      'Direct browser calls to Claude with Sonnet (medium/low) + Haiku (low) routing and prompt caching.',
     requiresApiKey: true,
     defaultModel: DEFAULT_PROVIDER_MODELS.anthropic,
     suggestedModels: [
-      'claude-sonnet-4-5',
-      'claude-haiku-4-5',
-      'claude-sonnet-4-20250514',
-      'claude-opus-4-5',
+      'claude-sonnet-5-6',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-6',
+      'claude-haiku-5-5',
+      'claude-sonnet-4-6',
     ],
     keyPlaceholder: 'sk-ant-...',
     docsHint: 'Sends the required Anthropic direct-browser-access header automatically.',

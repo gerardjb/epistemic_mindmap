@@ -554,11 +554,23 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     expect(supportsCustomTemperature('openai', 'gpt-5-chat-latest')).toBe(true);
     expect(supportsCustomTemperature('anthropic', 'claude-sonnet-4-5')).toBe(true);
 
-    // Anthropic ephemeral prompt caching (enabled on multi-turn/eval, skipped on tiny fast_decision)
+    // Anthropic ephemeral prompt caching + Claude 5.x/4.6+ adaptive effort & temperature gating
+    expect(buildProviderOptions('anthropic', 'claude-sonnet-5-6', 'tutor_chat')).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' }, effort: 'low' },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-sonnet-5-6', 'structured_eval')).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' }, effort: 'medium' },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-haiku-5-6', 'fast_decision')).toEqual({
+      anthropic: { effort: 'low' },
+    });
     expect(buildProviderOptions('anthropic', 'claude-sonnet-4-5', 'tutor_chat')).toEqual({
       anthropic: { cacheControl: { type: 'ephemeral' } },
     });
     expect(buildProviderOptions('anthropic', 'claude-haiku-4-5', 'fast_decision')).toBeUndefined();
+    expect(supportsCustomTemperature('anthropic', 'claude-sonnet-5-6')).toBe(false);
+    expect(supportsCustomTemperature('anthropic', 'claude-haiku-5-5')).toBe(false);
+    expect(supportsCustomTemperature('anthropic', 'claude-sonnet-4-5')).toBe(true);
   });
 });
 
@@ -1001,22 +1013,26 @@ describe('Task-Based Model Router & Automatic Tier Fallback', () => {
       lite: 'gpt-5.4-nano',
     });
 
-    // Anthropic ascending catalog: picks newest canonical Sonnet & Haiku, excludes expensive Opus from default Auto
+    // Anthropic ascending catalog: picks newest canonical Sonnet & Haiku (5.6 > 5.5 > 4.6), excludes Opus from Auto
     const anthropicCatalog = [
       'claude-3-5-haiku-20241022',
       'claude-3-7-sonnet-20250219',
       'claude-haiku-4-5',
       'claude-haiku-4-5-20251001',
-      'claude-opus-4-6',
+      'claude-haiku-5-5',
+      'claude-haiku-5-6',
+      'claude-opus-5-6',
       'claude-sonnet-4-20250514',
       'claude-sonnet-4-5',
-      'claude-sonnet-4-5-20250929',
       'claude-sonnet-4-6',
+      'claude-sonnet-5',
+      'claude-sonnet-5-5',
+      'claude-sonnet-5-6',
     ];
     expect(resolveTierModelsForProvider('anthropic', anthropicCatalog)).toEqual({
-      deep: 'claude-sonnet-4-6',
-      balanced: 'claude-sonnet-4-6',
-      lite: 'claude-haiku-4-5',
+      deep: 'claude-sonnet-5-6',
+      balanced: 'claude-sonnet-5-6',
+      lite: 'claude-haiku-5-6',
     });
   });
 

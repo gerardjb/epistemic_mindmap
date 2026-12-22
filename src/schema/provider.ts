@@ -39,7 +39,7 @@ export const DEFAULT_PROVIDER_MODELS: Record<ProviderId, string> = {
   google: 'gemini-4-hydrogen',
   openrouter: 'openrouter/free',
   openai: 'gpt-6.2-terra',
-  anthropic: 'claude-sonnet-4-5',
+  anthropic: 'claude-sonnet-5-6',
 };
 
 /**

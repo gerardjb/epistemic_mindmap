@@ -56,9 +56,9 @@ const STATIC_TIER_DEFAULTS: Record<ProviderId, TierModelMap> = {
     lite: 'gpt-6.1-luna',
   },
   anthropic: {
-    deep: 'claude-sonnet-4-5',
-    balanced: 'claude-sonnet-4-5',
-    lite: 'claude-haiku-4-5',
+    deep: 'claude-sonnet-5-6',
+    balanced: 'claude-sonnet-5-6',
+    lite: 'claude-haiku-5-6',
   },
 };
 
@@ -291,7 +291,12 @@ export function resolveModelForTask(params: {
     } else if (params.providerId === 'openai') {
       rawFallbacks.push('gpt-6.1-terra', 'gpt-6-luna', 'gpt-4.1-mini');
     } else if (params.providerId === 'anthropic') {
-      rawFallbacks.push('claude-sonnet-4-20250514', 'claude-3-5-haiku-latest');
+      rawFallbacks.push(
+        'claude-sonnet-5-5',
+        'claude-haiku-5-5',
+        'claude-sonnet-4-6',
+        'claude-haiku-4-5',
+      );
     }
   }
 

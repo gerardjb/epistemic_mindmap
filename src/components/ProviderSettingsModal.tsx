@@ -388,7 +388,9 @@ export function ProviderSettingsModal({
                           </span>
                           <code className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                             {resolvedTiers.balanced}
-                            {activeProvider === 'openai' ? ' (low)' : ''}
+                            {activeProvider === 'openai' || activeProvider === 'anthropic'
+                              ? ' (low)'
+                              : ''}
                           </code>
                         </div>
                         <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-950/60">
@@ -397,7 +399,9 @@ export function ProviderSettingsModal({
                           </span>
                           <code className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
                             {resolvedTiers.deep}
-                            {activeProvider === 'openai' ? ' (medium)' : ''}
+                            {activeProvider === 'openai' || activeProvider === 'anthropic'
+                              ? ' (medium)'
+                              : ''}
                           </code>
                         </div>
                         <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-950/60">
@@ -406,7 +410,9 @@ export function ProviderSettingsModal({
                           </span>
                           <code className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
                             {resolvedTiers.lite}
-                            {activeProvider === 'openai' ? ' (low)' : ''}
+                            {activeProvider === 'openai' || activeProvider === 'anthropic'
+                              ? ' (low)'
+                              : ''}
                           </code>
                         </div>
                       </div>
