@@ -20,7 +20,7 @@ import {
   formatTargetNodeBlock,
   windowChatHistory,
 } from './prompts';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 import { TASK_ROLE_TO_TIER, classifyVisualIntentFast, withModelFallback } from './router';
 import {
   DEFAULT_STREAM_INACTIVITY_TIMEOUT_MS,
@@ -518,7 +518,7 @@ export async function streamNodePrimer({
           system,
           prompt: `Write the concise anchored expository primer for "${validatedContext.targetNode.label}" now.`,
           abortSignal: linkedAbort.signal,
-          temperature: 0.45,
+          ...(supportsCustomTemperature(providerId, activeModelId) ? { temperature: 0.45 } : {}),
           maxOutputTokens: 4096,
           maxRetries: 1,
           ...(providerOptions ? { providerOptions } : {}),
@@ -925,9 +925,10 @@ export async function streamPrimerFollowUp({
     });
   }
 
-  // On Google Auto routing, let the ultra-lightweight `fast_decision` model (`gemini-decision-2` / `flash-lite`)
-  // catch implicit visual requests when explicit keywords didn't match regex.
-  if (!resolvedVisual && fastDecisionModelId && providerId === 'google') {
+  // On direct BYOK providers (Google, OpenAI, Anthropic) in Auto routing, let the ultra-lightweight
+  // `fast_decision` model (`flash-lite` / `gpt-*-nano` / `claude-haiku`) catch implicit visual requests
+  // when explicit keywords didn't match regex. Skip OpenRouter to preserve free-tier RPM slots.
+  if (!resolvedVisual && fastDecisionModelId && providerId !== 'openrouter') {
     resolvedVisual = await classifyVisualIntentFast({
       userRequest,
       providerId,
@@ -985,7 +986,7 @@ export async function streamPrimerFollowUp({
           system,
           messages: modelMessages,
           abortSignal: linkedAbort.signal,
-          temperature: 0.45,
+          ...(supportsCustomTemperature(providerId, activeModelId) ? { temperature: 0.45 } : {}),
           maxOutputTokens: 4096,
           maxRetries: 1,
           ...(providerOptions ? { providerOptions } : {}),

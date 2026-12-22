@@ -55,6 +55,10 @@ export function usePrimer({
   const [streamingFollowUp, setStreamingFollowUp] = useState<string>('');
   const [isFollowUpStreaming, setIsFollowUpStreaming] = useState<boolean>(false);
   const [isFromCache, setIsFromCache] = useState<boolean>(false);
+  const [lastServedModel, setLastServedModel] = useState<{
+    modelId: string;
+    fallbackUsed: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isMissingKeyError, setIsMissingKeyError] = useState<boolean>(false);
 
@@ -97,6 +101,11 @@ export function usePrimer({
         apiKey,
         signal: controller.signal,
         mockChunkDelayMs,
+        onUsage: (evt) => {
+          if (evt.ok && !controller.signal.aborted) {
+            setLastServedModel({ modelId: evt.modelId, fallbackUsed: evt.fallbackUsed });
+          }
+        },
         onReasoningDelta: () => {
           if (!controller.signal.aborted) {
             setIsModelReasoning(true);
@@ -176,6 +185,11 @@ export function usePrimer({
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
+          onUsage: (evt) => {
+            if (evt.ok && !controller.signal.aborted) {
+              setLastServedModel({ modelId: evt.modelId, fallbackUsed: evt.fallbackUsed });
+            }
+          },
           onReasoningDelta: () => {
             if (!controller.signal.aborted) {
               setIsModelReasoning(true);
@@ -247,6 +261,7 @@ export function usePrimer({
     setIsStreaming(true);
     setStreamingFollowUp('');
     setIsFollowUpStreaming(false);
+    setLastServedModel(null);
     setError(null);
     setIsMissingKeyError(false);
 
@@ -299,6 +314,7 @@ export function usePrimer({
     streamingFollowUp,
     isFollowUpStreaming,
     isFromCache,
+    lastServedModel,
     error,
     isMissingKeyError,
     regenerate: generateFresh,

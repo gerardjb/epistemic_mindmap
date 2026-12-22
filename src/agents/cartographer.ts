@@ -16,7 +16,7 @@ import {
   sanitizeTagBoundary,
   windowChatHistory,
 } from './prompts';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 import { TASK_ROLE_TO_TIER, isRetryableModelFallbackError, withModelFallback } from './router';
 import { emitAgentUsage, estimateMockTokens, extractNormalizedUsage, nowMs } from './telemetry';
 
@@ -292,7 +292,7 @@ export async function evaluateSessionTranscript({
               system,
               prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}":\n\n${transcriptText}${retryNote}`,
               abortSignal: signal,
-              temperature: 0.2,
+              ...(supportsCustomTemperature(providerId, activeModelId) ? { temperature: 0.2 } : {}),
               ...(providerOptions ? { providerOptions } : {}),
             });
 
@@ -323,7 +323,7 @@ export async function evaluateSessionTranscript({
             system: `${system}\n\n${RAW_JSON_SCHEMA_INSTRUCTIONS}`,
             prompt: `Evaluate the following Socratic learning transcript for "${validatedContext.targetNode.label}" and output ONLY valid JSON:\n\n${transcriptText}${retryNote}`,
             abortSignal: signal,
-            temperature: 0.15,
+            ...(supportsCustomTemperature(providerId, activeModelId) ? { temperature: 0.15 } : {}),
             maxOutputTokens: 4096,
             ...(providerOptions ? { providerOptions } : {}),
           });

@@ -163,6 +163,7 @@ export function ChallengeDrawer({
     isMissingKeyError,
     evaluation,
     addedCandidateIds,
+    lastServedModel,
     userTurnCount,
     sendMessage,
     cancelStreaming,
@@ -288,12 +289,30 @@ export function ChallengeDrawer({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                title="Change LLM provider or BYOK API key"
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                title={
+                  lastServedModel?.fallbackUsed
+                    ? `Stepped down automatically to ${lastServedModel.modelId} after primary model quota/availability limit. Click to configure.`
+                    : `Active model: ${lastServedModel?.modelId ?? modelId}. Click to change provider or routing.`
+                }
               >
-                <Settings2 className="h-3 w-3" />
+                <Settings2 className="h-3 w-3 shrink-0" />
                 <span>{providerMeta.shortLabel}</span>
+                {providerId !== 'mock' && (
+                  <span className="max-w-[140px] truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    · {lastServedModel?.modelId ?? modelId}
+                  </span>
+                )}
               </button>
+
+              {lastServedModel?.fallbackUsed && (
+                <span
+                  className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                  title={`Automatically stepped down to ${lastServedModel.modelId} due to quota or model availability.`}
+                >
+                  Fallback
+                </span>
+              )}
 
               {activeContext.pedagogicalConstraints.socraticStrict && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">

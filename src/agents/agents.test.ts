@@ -45,6 +45,7 @@ import {
   streamNodePrimer,
   streamPrimerFollowUp,
   streamTutorTurn,
+  supportsCustomTemperature,
   windowChatHistory,
   withModelFallback,
 } from './index';
@@ -527,6 +528,27 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     });
     expect(buildProviderOptions('google', 'gemini-decision-2', 'fast_decision')).toBeUndefined();
     expect(buildProviderOptions('google', 'gemini-2.0-flash', 'tutor_chat')).toBeUndefined();
+
+    // OpenAI reasoning effort & custom-temperature gating
+    expect(buildProviderOptions('openai', 'gpt-5-mini', 'tutor_chat')).toEqual({
+      openai: { reasoningEffort: 'low' },
+    });
+    expect(buildProviderOptions('openai', 'o4-mini', 'structured_eval')).toEqual({
+      openai: { reasoningEffort: 'low' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-4.1-mini', 'tutor_chat')).toBeUndefined();
+    expect(buildProviderOptions('openai', 'gpt-5-chat-latest', 'tutor_chat')).toBeUndefined();
+    expect(supportsCustomTemperature('openai', 'gpt-5-mini')).toBe(false);
+    expect(supportsCustomTemperature('openai', 'o4-mini')).toBe(false);
+    expect(supportsCustomTemperature('openai', 'gpt-4.1-mini')).toBe(true);
+    expect(supportsCustomTemperature('openai', 'gpt-5-chat-latest')).toBe(true);
+    expect(supportsCustomTemperature('anthropic', 'claude-sonnet-4-5')).toBe(true);
+
+    // Anthropic ephemeral prompt caching (enabled on multi-turn/eval, skipped on tiny fast_decision)
+    expect(buildProviderOptions('anthropic', 'claude-sonnet-4-5', 'tutor_chat')).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' } },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-haiku-4-5', 'fast_decision')).toBeUndefined();
   });
 });
 
@@ -927,6 +949,46 @@ describe('Task-Based Model Router & Automatic Tier Fallback', () => {
       deep: 'gemini-3.10-pro-preview',
       balanced: 'gemini-3.8-flash',
       lite: 'gemini-4.0-flash-lite',
+    });
+
+    // OpenAI ascending catalog: picks newest flagship/mini/nano and excludes specialty/pro/codex
+    const openAiCatalog = [
+      'gpt-4.1',
+      'gpt-4.1-mini',
+      'gpt-4.1-mini-2025-04-14',
+      'gpt-4.1-nano',
+      'gpt-4o',
+      'gpt-5',
+      'gpt-5-codex',
+      'gpt-5-mini',
+      'gpt-5-nano',
+      'gpt-5.4',
+      'gpt-5.4-mini',
+      'gpt-5.4-nano',
+      'gpt-5.4-pro',
+    ];
+    expect(resolveTierModelsForProvider('openai', openAiCatalog)).toEqual({
+      deep: 'gpt-5.4',
+      balanced: 'gpt-5.4-mini',
+      lite: 'gpt-5.4-nano',
+    });
+
+    // Anthropic ascending catalog: picks newest canonical Sonnet & Haiku, excludes expensive Opus from default Auto
+    const anthropicCatalog = [
+      'claude-3-5-haiku-20241022',
+      'claude-3-7-sonnet-20250219',
+      'claude-haiku-4-5',
+      'claude-haiku-4-5-20251001',
+      'claude-opus-4-6',
+      'claude-sonnet-4-20250514',
+      'claude-sonnet-4-5',
+      'claude-sonnet-4-5-20250929',
+      'claude-sonnet-4-6',
+    ];
+    expect(resolveTierModelsForProvider('anthropic', anthropicCatalog)).toEqual({
+      deep: 'claude-sonnet-4-6',
+      balanced: 'claude-sonnet-4-6',
+      lite: 'claude-haiku-4-5',
     });
   });
 

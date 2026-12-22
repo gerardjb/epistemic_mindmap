@@ -9,7 +9,7 @@ import {
   type TelemetrySource,
   type VisualBlockType,
 } from '../schema';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 import { emitAgentUsage, estimateMockTokens, extractNormalizedUsage, nowMs } from './telemetry';
 
 export type TierModelMap = Record<ModelTier, string>;
@@ -64,6 +64,9 @@ const STATIC_TIER_DEFAULTS: Record<ProviderId, TierModelMap> = {
 
 const NON_TEXT_VARIANT_PATTERN =
   /(?:^|[-_])(image|tts|audio|live|robotics|computer-use|transcribe|vision-only|embed|embedding)(?:$|[-_])/i;
+
+const OPENAI_AUTO_EXCLUDE_PATTERN =
+  /(?:^|[-_])(image|tts|audio|realtime|transcribe|whisper|moderation|embed|embedding|codex|search|pro)(?:$|[-_])/i;
 
 const PRE_RELEASE_PATTERN = /(?:^|[-_])(preview|exp|experimental|beta|alpha)(?:$|[-_])/i;
 
@@ -184,26 +187,49 @@ export function resolveTierModelsForProvider(
   }
 
   if (providerId === 'openai') {
+    const filtered = discoveredModelIds.filter((id) => !OPENAI_AUTO_EXCLUDE_PATTERN.test(id));
+    const openAiCatalog = filtered.length > 0 ? filtered : discoveredModelIds;
+
     const balanced =
-      findBestCatalogMatch(discoveredModelIds, ['gpt-4.1-mini', 'gpt-4o-mini', /^gpt-4\.1-mini/i]) ??
-      defaults.balanced;
+      findBestCatalogMatch(openAiCatalog, [
+        /^gpt-\d+(?:\.\d+)*-mini(?=$|-\d{4})/i,
+        /^gpt-\d+(?:\.\d+)*-terra(?=$|-\d{4})/i,
+        /^gpt-4o-mini/i,
+        /\bmini\b/i,
+      ]) ?? defaults.balanced;
+
     const deep =
-      findBestCatalogMatch(discoveredModelIds, ['gpt-4.1', 'gpt-4o', /^gpt-4\.1(?!-mini|-nano)/i]) ??
-      balanced;
+      findBestCatalogMatch(openAiCatalog, [
+        /^gpt-\d+(?:\.\d+)*(?=$|-\d{4})/i,
+        /^gpt-\d+(?:\.\d+)*-(?:sol|astra)(?=$|-\d{4})/i,
+        /^gpt-4o(?=$|-\d{4})/i,
+      ]) ?? balanced;
+
     const lite =
-      findBestCatalogMatch(discoveredModelIds, ['gpt-4.1-nano', /^gpt-4\.1-nano/i]) ?? balanced;
+      findBestCatalogMatch(openAiCatalog, [
+        /^gpt-\d+(?:\.\d+)*-nano(?=$|-\d{4})/i,
+        /^gpt-\d+(?:\.\d+)*-luna(?=$|-\d{4})/i,
+        /\bnano\b/i,
+      ]) ?? balanced;
+
     return { deep, balanced, lite };
   }
 
   if (providerId === 'anthropic') {
     const deep =
       findBestCatalogMatch(discoveredModelIds, [
-        'claude-sonnet-4-20250514',
-        /claude-sonnet-4/i,
-        /claude-3-7-sonnet/i,
+        /^claude-sonnet-\d+(?:-\d+)?/i,
+        /^claude-\d+(?:-\d+)?-sonnet/i,
+        /sonnet/i,
       ]) ?? defaults.deep;
+
     const lite =
-      findBestCatalogMatch(discoveredModelIds, [/claude-3-5-haiku/i, /haiku/i]) ?? deep;
+      findBestCatalogMatch(discoveredModelIds, [
+        /^claude-haiku-\d+(?:-\d+)?/i,
+        /^claude-\d+(?:-\d+)?-haiku/i,
+        /haiku/i,
+      ]) ?? deep;
+
     return { deep, balanced: deep, lite };
   }
 
@@ -410,7 +436,7 @@ export async function classifyVisualIntentFast(params: {
       system:
         'Classify whether the learner request asks for or strongly benefits from one visual block. Reply with ONLY one lowercase word from: map, plot, diagram, timeline, none.',
       prompt: trimmed.slice(0, 240),
-      temperature: 0,
+      ...(supportsCustomTemperature(params.providerId, activeModelId) ? { temperature: 0 } : {}),
       maxOutputTokens: 192,
       abortSignal: controller.signal,
       ...(providerOptions ? { providerOptions } : {}),

@@ -62,6 +62,10 @@ export function useChallengeSession({
   const [isMissingKeyError, setIsMissingKeyError] = useState<boolean>(false);
   const [evaluation, setEvaluation] = useState<ChallengeEvaluationReport | null>(null);
   const [addedCandidateIds, setAddedCandidateIds] = useState<string[]>([]);
+  const [lastServedModel, setLastServedModel] = useState<{
+    modelId: string;
+    fallbackUsed: boolean;
+  } | null>(null);
   const [restartNonce, setRestartNonce] = useState<number>(0);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -94,6 +98,11 @@ export function useChallengeSession({
           apiKey,
           signal: controller.signal,
           mockChunkDelayMs,
+          onUsage: (evt) => {
+            if (evt.ok && !controller.signal.aborted) {
+              setLastServedModel({ modelId: evt.modelId, fallbackUsed: evt.fallbackUsed });
+            }
+          },
           onReasoningDelta: () => {
             if (!controller.signal.aborted) {
               setIsModelReasoning(true);
@@ -144,6 +153,7 @@ export function useChallengeSession({
     setStreamingText('');
     setEvaluation(null);
     setAddedCandidateIds([]);
+    setLastServedModel(null);
     setError(null);
     setIsMissingKeyError(false);
 
@@ -195,6 +205,11 @@ export function useChallengeSession({
         routingMode,
         apiKey,
         signal: controller.signal,
+        onUsage: (evt) => {
+          if (evt.ok && !controller.signal.aborted) {
+            setLastServedModel({ modelId: evt.modelId, fallbackUsed: evt.fallbackUsed });
+          }
+        },
       });
 
       if (controller.signal.aborted) return;
@@ -274,6 +289,7 @@ export function useChallengeSession({
     isMissingKeyError,
     evaluation,
     addedCandidateIds,
+    lastServedModel,
     userTurnCount,
     sendMessage,
     cancelStreaming,

@@ -25,22 +25,40 @@ export function resolveOpenRouterReferer(): string {
 const OPENROUTER_REASONING_MODEL_PATTERN =
   /(?:reason|think|nemotron|flint|deepseek-r|qwq|openrouter\/free|\bo1\b|\bo3\b|\bo4\b)/i;
 
+const OPENAI_REASONING_MODEL_PATTERN = /^(?:gpt-[56](?:\b|[.-])|o[134](?:\b|-))/i;
+const OPENAI_CHAT_NON_REASONING_PATTERN = /-chat-latest$/i;
+
 const GOOGLE_NO_THINKING_PATTERN = /(?:^gemini-2\.0-|decision|gemma)/i;
 const GOOGLE_BUDGET_FORMAT_PATTERN = /^gemini-2\.5-/i;
 const GOOGLE_MINIMAL_LEVEL_PATTERN = /flash-lite/i;
 
+type AiProviderOptions = Parameters<typeof generateText>[0]['providerOptions'];
+
 /**
- * Builds model- and task-aware reasoning/thinking options:
+ * Returns `false` for OpenAI reasoning models (`gpt-5*`, `gpt-6*`, `o1`/`o3`/`o4*`)
+ * that reject custom `temperature` values when reasoning effort is enabled.
+ */
+export function supportsCustomTemperature(providerId: ProviderId, modelId?: string): boolean {
+  if (providerId !== 'openai') return true;
+  const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openai.defaultModel;
+  if (OPENAI_CHAT_NON_REASONING_PATTERN.test(resolvedModel)) return true;
+  return !OPENAI_REASONING_MODEL_PATTERN.test(resolvedModel);
+}
+
+/**
+ * Builds model- and task-aware reasoning/thinking and caching options:
  * - **Google Gemini 3.x / 4.x / Hydrogen / Helium** (`thinkingFormat: "level"`): caps
  *   thinking to `"low"` (or `"minimal"` on `flash-lite` intent gates) so models don't burn
  *   1,000+ hidden thinking tokens and 6s+ TTFT on standard Socratic turns or rubric calls.
  * - **Google Gemini 2.5** (`thinkingFormat: "budget"`): applies compact positive token budgets
  *   (`0` on non-Pro intent gates, `128` on Pro intent gates, `256` on chat/primers, `512` on eval).
+ * - **OpenAI reasoning models** (`gpt-5*`, `gpt-6*`, `o3*`, `o4*`): caps `reasoningEffort` to
+ *   `"low"` to keep streaming snappy and avoid hidden reasoning token bloat.
+ * - **Anthropic Claude**: enables ephemeral prompt caching (`cacheControl: { type: "ephemeral" }`)
+ *   on multi-turn / long-context workloads (omitted on tiny 1-shot `fast_decision` prompts).
  * - **OpenRouter reasoning models** (Nemotron, Flint, DeepSeek-R1, `openrouter/free`): sets
  *   `reasoning.effort: "low"` while omitting the field on non-reasoning models (e.g., Gemma, Llama).
  */
-type AiProviderOptions = Parameters<typeof generateText>[0]['providerOptions'];
-
 export function buildProviderOptions(
   providerId: ProviderId,
   modelId?: string,
@@ -81,6 +99,34 @@ export function buildProviderOptions(
       google: {
         thinkingConfig: {
           thinkingLevel,
+        },
+      },
+    };
+  }
+
+  if (providerId === 'openai') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openai.defaultModel;
+    if (
+      OPENAI_REASONING_MODEL_PATTERN.test(resolvedModel) &&
+      !OPENAI_CHAT_NON_REASONING_PATTERN.test(resolvedModel)
+    ) {
+      return {
+        openai: {
+          reasoningEffort: 'low',
+        },
+      };
+    }
+    return undefined;
+  }
+
+  if (providerId === 'anthropic') {
+    if (taskRole === 'fast_decision') {
+      return undefined;
+    }
+    return {
+      anthropic: {
+        cacheControl: {
+          type: 'ephemeral',
         },
       },
     };
@@ -172,10 +218,11 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
     id: 'openai',
     label: 'OpenAI',
     shortLabel: 'OpenAI',
-    description: 'Direct browser calls to OpenAI chat models using your API key.',
+    description:
+      'Direct browser calls to OpenAI with automatic task-tiered routing (Flagship / Mini / Nano).',
     requiresApiKey: true,
     defaultModel: DEFAULT_PROVIDER_MODELS.openai,
-    suggestedModels: ['gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+    suggestedModels: ['gpt-5-mini', 'gpt-5', 'gpt-5-nano', 'gpt-4.1-mini', 'gpt-4.1'],
     keyPlaceholder: 'sk-...',
     docsHint: 'Stored strictly in browser localStorage; never exported in cartridges.',
   },
@@ -184,10 +231,15 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
     label: 'Anthropic Claude',
     shortLabel: 'Claude',
     description:
-      'Direct browser calls to Anthropic Claude with anthropic-dangerous-direct-browser-access.',
+      'Direct browser calls to Claude with Sonnet/Haiku tier routing and ephemeral prompt caching.',
     requiresApiKey: true,
     defaultModel: DEFAULT_PROVIDER_MODELS.anthropic,
-    suggestedModels: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
+    suggestedModels: [
+      'claude-sonnet-4-5',
+      'claude-haiku-4-5',
+      'claude-sonnet-4-20250514',
+      'claude-opus-4-5',
+    ],
     keyPlaceholder: 'sk-ant-...',
     docsHint: 'Sends the required Anthropic direct-browser-access header automatically.',
   },

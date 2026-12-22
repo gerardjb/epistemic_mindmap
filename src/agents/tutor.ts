@@ -11,7 +11,7 @@ import {
 import { buildFrontierSystemPrompt } from './frontierAgent';
 import { generateMockTutorResponse, streamMockText } from './mockAgent';
 import { windowChatHistory } from './prompts';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 import { buildReviewSystemPrompt } from './reviewAgent';
 import { TASK_ROLE_TO_TIER, withModelFallback } from './router';
 import { buildScaffoldSystemPrompt } from './scaffoldAgent';
@@ -153,7 +153,7 @@ export async function streamTutorTurn({
           system,
           messages: modelMessages,
           abortSignal: linkedAbort.signal,
-          temperature: 0.6,
+          ...(supportsCustomTemperature(providerId, activeModelId) ? { temperature: 0.6 } : {}),
           maxOutputTokens: 4096,
           maxRetries: 1,
           ...(providerOptions ? { providerOptions } : {}),
