@@ -12,7 +12,7 @@ import {
   UNTRUSTED_DATA_SECURITY_RULE,
   sanitizeTagBoundary,
 } from './prompts';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 import { isRetryableModelFallbackError, withModelFallback } from './router';
 
 export type GenerateBridgeNodesOptions = {
@@ -323,7 +323,9 @@ export async function generateBridgeNodes(
               system,
               prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}".${retryNote}`,
               abortSignal: options.signal,
-              temperature: 0.4,
+              ...(supportsCustomTemperature(liveProviderId, activeModelId)
+                ? { temperature: 0.4 }
+                : {}),
               ...(providerOptions ? { providerOptions } : {}),
             });
 
@@ -339,7 +341,9 @@ export async function generateBridgeNodes(
             system: `${system}\n\n${RAW_BRIDGE_JSON_INSTRUCTIONS}`,
             prompt: `Generate ordered stepping-stone bridge concepts from "${options.anchorNode.label}" to "${options.targetNode.label}" and output ONLY valid JSON.${retryNote}`,
             abortSignal: options.signal,
-            temperature: 0.3,
+            ...(supportsCustomTemperature(liveProviderId, activeModelId)
+              ? { temperature: 0.3 }
+              : {}),
             maxOutputTokens: 4096,
             ...(providerOptions ? { providerOptions } : {}),
           });

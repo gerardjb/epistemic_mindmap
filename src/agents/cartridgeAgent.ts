@@ -19,7 +19,7 @@ import {
   UNTRUSTED_DATA_SECURITY_RULE,
   sanitizeTagBoundary,
 } from './prompts';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 import { isRetryableModelFallbackError, withModelFallback } from './router';
 
 export type GenerateKnowledgeCartridgeOptions = {
@@ -526,7 +526,9 @@ export async function generateKnowledgeCartridge(
               system,
               prompt: `Curate a ${request.nodeCount}-node starter knowledge space for "${request.topic}".${retryNote}`,
               abortSignal: options.signal,
-              temperature: 0.45,
+              ...(supportsCustomTemperature(liveProviderId, activeModelId)
+                ? { temperature: 0.45 }
+                : {}),
               maxOutputTokens: 4096,
               ...(providerOptions ? { providerOptions } : {}),
             });
@@ -543,7 +545,9 @@ export async function generateKnowledgeCartridge(
             system: `${system}\n\n${RAW_CARTRIDGE_JSON_INSTRUCTIONS}`,
             prompt: `Curate a ${request.nodeCount}-node starter knowledge space for "${request.topic}" and output ONLY valid JSON.${retryNote}`,
             abortSignal: options.signal,
-            temperature: 0.35,
+            ...(supportsCustomTemperature(liveProviderId, activeModelId)
+              ? { temperature: 0.35 }
+              : {}),
             maxOutputTokens: 4096,
             ...(providerOptions ? { providerOptions } : {}),
           });

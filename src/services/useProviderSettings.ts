@@ -140,10 +140,13 @@ export function useProviderSettings() {
     (providerId: LiveProviderId, apiKey: string) => {
       setByokApiKey(providerId, apiKey);
       setConfiguredKeys(listConfiguredByokProviders());
-      // Silently refresh Google's live model catalog so Auto Routing matches the exact
-      // slugs enabled on this key (`gemini-helium`, `gemini-4-hydrogen`, `gemini-decision-2`, etc.).
-      if (providerId === 'google' && apiKey.trim()) {
-        void refreshAvailableModels('google', apiKey);
+      // Silently refresh the live model catalog so Auto Routing matches the exact
+      // newest models enabled on this key across Google, OpenAI, and Anthropic.
+      if (
+        (providerId === 'google' || providerId === 'openai' || providerId === 'anthropic') &&
+        apiKey.trim()
+      ) {
+        void refreshAvailableModels(providerId, apiKey);
       }
     },
     [refreshAvailableModels],
@@ -171,19 +174,20 @@ export function useProviderSettings() {
     return getByokApiKey(providerId);
   }, []);
 
-  // Automatically discover Google models once when a Google key is active and no cached list exists
+  // Automatically discover live models once when a Google, OpenAI, or Anthropic key is active
+  // and no cached catalog exists yet.
   useEffect(() => {
     const provider = settings.activeProvider;
-    if (provider !== 'google') return;
-    if (!configuredKeys.google) return;
-    const cached = discoveredModelsByProvider.google;
+    if (provider !== 'google' && provider !== 'openai' && provider !== 'anthropic') return;
+    if (!configuredKeys[provider]) return;
+    const cached = discoveredModelsByProvider[provider];
     if (cached && cached.length > 0) return;
-    if (autoDiscoveredRef.current.has('google')) return;
-    autoDiscoveredRef.current.add('google');
-    void refreshAvailableModels('google');
+    if (autoDiscoveredRef.current.has(provider)) return;
+    autoDiscoveredRef.current.add(provider);
+    void refreshAvailableModels(provider);
   }, [
-    configuredKeys.google,
-    discoveredModelsByProvider.google,
+    configuredKeys,
+    discoveredModelsByProvider,
     refreshAvailableModels,
     settings.activeProvider,
   ]);

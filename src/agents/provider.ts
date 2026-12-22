@@ -25,6 +25,13 @@ export function resolveOpenRouterReferer(): string {
 const OPENROUTER_REASONING_MODEL_PATTERN =
   /(?:reason|think|nemotron|flint|deepseek-r|qwq|openrouter\/free|\bo1\b|\bo3\b|\bo4\b)/i;
 
+const OPENAI_REASONING_MODEL_PATTERN = /^(?:gpt-[56](?:\b|[.-])|o[134](?:\b|-))/i;
+const OPENAI_CHAT_NON_REASONING_PATTERN = /-chat-latest$/i;
+
+const ANTHROPIC_ADAPTIVE_EFFORT_PATTERN =
+  /^claude-(?:(?:opus|sonnet|haiku|fable)-(?:[5-9]|\d{2})(?:\b|-)|(?:opus|sonnet)-4-[6-9](?:\b|-))/i;
+const ANTHROPIC_NO_SAMPLING_PATTERN = /^claude-(?:opus|sonnet|haiku|fable)-(?:[5-9]|\d{2})(?:\b|-)/i;
+
 const GOOGLE_NO_THINKING_PATTERN = /(?:^gemini-2\.0-|decision|gemma)/i;
 const GOOGLE_BUDGET_FORMAT_PATTERN = /^gemini-2\.5-/i;
 const GOOGLE_MINIMAL_LEVEL_PATTERN = /flash-lite/i;
@@ -32,12 +39,33 @@ const GOOGLE_MINIMAL_LEVEL_PATTERN = /flash-lite/i;
 type AiProviderOptions = Parameters<typeof generateText>[0]['providerOptions'];
 
 /**
- * Builds model- and task-aware reasoning/thinking options:
+ * Returns `false` for reasoning/adaptive-thinking models that reject custom `temperature`
+ * values (OpenAI `gpt-5*`/`gpt-6*`/`o1`/`o3`/`o4*` and Anthropic Claude 5.x+).
+ */
+export function supportsCustomTemperature(providerId: ProviderId, modelId?: string): boolean {
+  if (providerId === 'openai') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openai.defaultModel;
+    if (OPENAI_CHAT_NON_REASONING_PATTERN.test(resolvedModel)) return true;
+    return !OPENAI_REASONING_MODEL_PATTERN.test(resolvedModel);
+  }
+  if (providerId === 'anthropic') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.anthropic.defaultModel;
+    return !ANTHROPIC_NO_SAMPLING_PATTERN.test(resolvedModel);
+  }
+  return true;
+}
+
+/**
+ * Builds model- and task-aware reasoning/thinking and caching options:
  * - **Google Gemini 3.x / 4.x / Hydrogen / Helium** (`thinkingFormat: "level"`): caps
  *   thinking to `"low"` (or `"minimal"` on `flash-lite` intent gates) so models don't burn
  *   1,000+ hidden thinking tokens and 6s+ TTFT on standard Socratic turns or rubric calls.
  * - **Google Gemini 2.5** (`thinkingFormat: "budget"`): applies compact positive token budgets
  *   (`0` on non-Pro intent gates, `128` on Pro intent gates, `256` on chat/primers, `512` on eval).
+ * - **OpenAI reasoning models** (`gpt-5*`, `gpt-6*`, `o3*`, `o4*`): uses `"medium"` for deep
+ *   eval/curriculum and `"low"` for chat/primers/lite tasks.
+ * - **Anthropic Claude**: enables ephemeral prompt caching (`cacheControl: { type: "ephemeral" }`)
+ *   on multi-turn / long-context workloads and adaptive `effort` (`"medium"` / `"low"`) on 5.x/4.6+.
  * - **OpenRouter reasoning models** (Nemotron, Flint, DeepSeek-R1, `openrouter/free`): sets
  *   `reasoning.effort: "low"` while omitting the field on non-reasoning models (e.g., Gemma, Llama).
  */
@@ -84,6 +112,44 @@ export function buildProviderOptions(
         },
       },
     };
+  }
+
+  if (providerId === 'openai') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.openai.defaultModel;
+    if (
+      OPENAI_REASONING_MODEL_PATTERN.test(resolvedModel) &&
+      !OPENAI_CHAT_NON_REASONING_PATTERN.test(resolvedModel)
+    ) {
+      const reasoningEffort =
+        taskRole === 'structured_eval' || taskRole === 'curriculum_design' ? 'medium' : 'low';
+      return {
+        openai: {
+          reasoningEffort,
+        },
+      };
+    }
+    return undefined;
+  }
+
+  if (providerId === 'anthropic') {
+    const resolvedModel = modelId?.trim() || PROVIDER_CATALOG.anthropic.defaultModel;
+    const supportsEffort = ANTHROPIC_ADAPTIVE_EFFORT_PATTERN.test(resolvedModel);
+    const effort =
+      taskRole === 'structured_eval' || taskRole === 'curriculum_design'
+        ? ('medium' as const)
+        : ('low' as const);
+
+    const anthropicOpts: Record<string, unknown> = {};
+    if (taskRole !== 'fast_decision') {
+      anthropicOpts.cacheControl = { type: 'ephemeral' };
+    }
+    if (supportsEffort) {
+      anthropicOpts.effort = effort;
+    }
+
+    return Object.keys(anthropicOpts).length > 0
+      ? ({ anthropic: anthropicOpts } as AiProviderOptions)
+      : undefined;
   }
 
   if (providerId === 'openrouter') {
@@ -172,10 +238,11 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
     id: 'openai',
     label: 'OpenAI',
     shortLabel: 'OpenAI',
-    description: 'Direct browser calls to OpenAI chat models using your API key.',
+    description:
+      'Direct browser calls to OpenAI with task-tiered routing (Terra medium/low + Luna low).',
     requiresApiKey: true,
     defaultModel: DEFAULT_PROVIDER_MODELS.openai,
-    suggestedModels: ['gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+    suggestedModels: ['gpt-6.2-terra', 'gpt-6.1-terra', 'gpt-6.1-luna', 'gpt-6-luna', 'gpt-5-mini'],
     keyPlaceholder: 'sk-...',
     docsHint: 'Stored strictly in browser localStorage; never exported in cartridges.',
   },
@@ -184,10 +251,16 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderCatalogEntry> = {
     label: 'Anthropic Claude',
     shortLabel: 'Claude',
     description:
-      'Direct browser calls to Anthropic Claude with anthropic-dangerous-direct-browser-access.',
+      'Direct browser calls to Claude with Sonnet (medium/low) + Haiku (low) routing and prompt caching.',
     requiresApiKey: true,
     defaultModel: DEFAULT_PROVIDER_MODELS.anthropic,
-    suggestedModels: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
+    suggestedModels: [
+      'claude-sonnet-5-6',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-6',
+      'claude-haiku-5-5',
+      'claude-sonnet-4-6',
+    ],
     keyPlaceholder: 'sk-ant-...',
     docsHint: 'Sends the required Anthropic direct-browser-access header automatically.',
   },

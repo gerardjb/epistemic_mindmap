@@ -15,7 +15,7 @@ import {
   UNTRUSTED_DATA_SECURITY_RULE,
   sanitizeTagBoundary,
 } from './prompts';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 import { isRetryableModelFallbackError, withModelFallback } from './router';
 
 export type GenerateRemediationPlanOptions = {
@@ -435,7 +435,9 @@ export async function generateRemediationPlan(
               system: systemPrompt,
               prompt: `Produce the ordered inward RemediationPlan for "${options.context.targetNode.label}" (targetNodeId: "${options.context.targetNode.id}", origin: "${options.origin}").`,
               output: Output.object({ schema: RemediationPlanSchema }),
-              temperature: 0.3,
+              ...(supportsCustomTemperature(liveProviderId, activeModelId)
+                ? { temperature: 0.3 }
+                : {}),
               maxOutputTokens: 2048,
               abortSignal: options.signal,
               ...(providerOptions ? { providerOptions } : {}),
@@ -461,7 +463,9 @@ export async function generateRemediationPlan(
             model,
             system: `${systemPrompt}\n\n${RAW_REMEDIATION_JSON_INSTRUCTIONS}`,
             prompt: `Generate the inward RemediationPlan JSON for "${options.context.targetNode.label}" (targetNodeId: "${options.context.targetNode.id}", origin: "${options.origin}"). Return raw JSON only.`,
-            temperature: 0.3,
+            ...(supportsCustomTemperature(liveProviderId, activeModelId)
+              ? { temperature: 0.3 }
+              : {}),
             maxOutputTokens: 2048,
             abortSignal: options.signal,
             ...(providerOptions ? { providerOptions } : {}),

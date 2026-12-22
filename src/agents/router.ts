@@ -7,7 +7,7 @@ import {
   type ProviderId,
   type VisualBlockType,
 } from '../schema';
-import { buildProviderOptions, createLanguageModel } from './provider';
+import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
 
 export type TierModelMap = Record<ModelTier, string>;
 
@@ -48,19 +48,22 @@ const STATIC_TIER_DEFAULTS: Record<ProviderId, TierModelMap> = {
     lite: 'openrouter/free',
   },
   openai: {
-    deep: 'gpt-4.1',
-    balanced: 'gpt-4.1-mini',
-    lite: 'gpt-4.1-nano',
+    deep: 'gpt-6.2-terra',
+    balanced: 'gpt-6.2-terra',
+    lite: 'gpt-6.1-luna',
   },
   anthropic: {
-    deep: 'claude-sonnet-4-20250514',
-    balanced: 'claude-sonnet-4-20250514',
-    lite: 'claude-3-5-haiku-latest',
+    deep: 'claude-sonnet-5-6',
+    balanced: 'claude-sonnet-5-6',
+    lite: 'claude-haiku-5-6',
   },
 };
 
 const NON_TEXT_VARIANT_PATTERN =
   /(?:^|[-_])(image|tts|audio|live|robotics|computer-use|transcribe|vision-only|embed|embedding)(?:$|[-_])/i;
+
+const OPENAI_AUTO_EXCLUDE_PATTERN =
+  /(?:^|[-_])(image|tts|audio|realtime|transcribe|whisper|moderation|embed|embedding|codex|search|pro)(?:$|[-_])/i;
 
 const PRE_RELEASE_PATTERN = /(?:^|[-_])(preview|exp|experimental|beta|alpha)(?:$|[-_])/i;
 
@@ -181,26 +184,53 @@ export function resolveTierModelsForProvider(
   }
 
   if (providerId === 'openai') {
+    const filtered = discoveredModelIds.filter((id) => !OPENAI_AUTO_EXCLUDE_PATTERN.test(id));
+    const openAiCatalog = filtered.length > 0 ? filtered : discoveredModelIds;
+
     const balanced =
-      findBestCatalogMatch(discoveredModelIds, ['gpt-4.1-mini', 'gpt-4o-mini', /^gpt-4\.1-mini/i]) ??
-      defaults.balanced;
+      findBestCatalogMatch(openAiCatalog, [
+        /^gpt-\d+(?:\.\d+)*-terra(?=$|-\d{4})/i,
+        /\bterra\b/i,
+        /^gpt-\d+(?:\.\d+)*-mini(?=$|-\d{4})/i,
+        /^gpt-4o-mini/i,
+        /\bmini\b/i,
+      ]) ?? defaults.balanced;
+
     const deep =
-      findBestCatalogMatch(discoveredModelIds, ['gpt-4.1', 'gpt-4o', /^gpt-4\.1(?!-mini|-nano)/i]) ??
-      balanced;
+      findBestCatalogMatch(openAiCatalog, [
+        /^gpt-\d+(?:\.\d+)*-terra(?=$|-\d{4})/i,
+        /\bterra\b/i,
+        /^gpt-\d+(?:\.\d+)*(?=$|-\d{4})/i,
+        /^gpt-\d+(?:\.\d+)*-(?:sol|astra)(?=$|-\d{4})/i,
+        /^gpt-4o(?=$|-\d{4})/i,
+      ]) ?? balanced;
+
     const lite =
-      findBestCatalogMatch(discoveredModelIds, ['gpt-4.1-nano', /^gpt-4\.1-nano/i]) ?? balanced;
+      findBestCatalogMatch(openAiCatalog, [
+        /^gpt-\d+(?:\.\d+)*-luna(?=$|-\d{4})/i,
+        /\bluna\b/i,
+        /^gpt-\d+(?:\.\d+)*-nano(?=$|-\d{4})/i,
+        /\bnano\b/i,
+      ]) ?? balanced;
+
     return { deep, balanced, lite };
   }
 
   if (providerId === 'anthropic') {
     const deep =
       findBestCatalogMatch(discoveredModelIds, [
-        'claude-sonnet-4-20250514',
-        /claude-sonnet-4/i,
-        /claude-3-7-sonnet/i,
+        /^claude-sonnet-\d+(?:-\d+)?/i,
+        /^claude-\d+(?:-\d+)?-sonnet/i,
+        /sonnet/i,
       ]) ?? defaults.deep;
+
     const lite =
-      findBestCatalogMatch(discoveredModelIds, [/claude-3-5-haiku/i, /haiku/i]) ?? deep;
+      findBestCatalogMatch(discoveredModelIds, [
+        /^claude-haiku-\d+(?:-\d+)?/i,
+        /^claude-\d+(?:-\d+)?-haiku/i,
+        /haiku/i,
+      ]) ?? deep;
+
     return { deep, balanced: deep, lite };
   }
 
@@ -250,10 +280,21 @@ export function resolveModelForTask(params: {
         ? [tiers.lite, tiers.deep]
         : [tiers.balanced];
 
-  // For Google, append universally available Gemini 2.5 stable IDs as a final safety net
-  // if the user hasn't refreshed discovery yet and a preview slug isn't enabled on their key.
-  if (params.providerId === 'google' && (!params.discoveredModelIds || params.discoveredModelIds.length === 0)) {
-    rawFallbacks.push('gemini-2.5-flash', 'gemini-2.5-flash-lite');
+  // Append universally available fallback IDs as a final safety net if the user hasn't
+  // refreshed discovery yet and a newer preview slug isn't enabled on their key.
+  if (!params.discoveredModelIds || params.discoveredModelIds.length === 0) {
+    if (params.providerId === 'google') {
+      rawFallbacks.push('gemini-2.5-flash', 'gemini-2.5-flash-lite');
+    } else if (params.providerId === 'openai') {
+      rawFallbacks.push('gpt-6.1-terra', 'gpt-6-luna', 'gpt-4.1-mini');
+    } else if (params.providerId === 'anthropic') {
+      rawFallbacks.push(
+        'claude-sonnet-5-5',
+        'claude-haiku-5-5',
+        'claude-sonnet-4-6',
+        'claude-haiku-4-5',
+      );
+    }
   }
 
   const fallbackModelIds = Array.from(new Set(rawFallbacks)).filter((id) => id && id !== primary);
@@ -343,7 +384,7 @@ export async function classifyVisualIntentFast(params: {
   signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<VisualBlockType | undefined> {
-  if (params.providerId !== 'google' || !params.apiKey?.trim()) {
+  if (params.providerId === 'mock' || !params.apiKey?.trim()) {
     return undefined;
   }
 
@@ -351,25 +392,29 @@ export async function classifyVisualIntentFast(params: {
   if (trimmed.length < 6) return undefined;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 4000);
+  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 6000);
   const onParentAbort = () => controller.abort();
   params.signal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
-    const activeModelId = params.modelId || STATIC_TIER_DEFAULTS.google.lite;
+    const activeModelId = params.modelId || STATIC_TIER_DEFAULTS[params.providerId].lite;
     const model = createLanguageModel({
-      providerId: 'google',
+      providerId: params.providerId,
       modelId: activeModelId,
       apiKey: params.apiKey,
     });
-    const providerOptions = buildProviderOptions('google', activeModelId, 'fast_decision');
+    const providerOptions = buildProviderOptions(
+      params.providerId,
+      activeModelId,
+      'fast_decision',
+    );
 
     const result = await generateText({
       model,
       system:
         'Classify whether the learner request asks for or strongly benefits from one visual block. Reply with ONLY one lowercase word from: map, plot, diagram, timeline, none.',
       prompt: trimmed.slice(0, 240),
-      temperature: 0,
+      ...(supportsCustomTemperature(params.providerId, activeModelId) ? { temperature: 0 } : {}),
       maxOutputTokens: 192,
       abortSignal: controller.signal,
       ...(providerOptions ? { providerOptions } : {}),

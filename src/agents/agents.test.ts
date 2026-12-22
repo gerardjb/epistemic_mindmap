@@ -42,6 +42,7 @@ import {
   streamNodePrimer,
   streamPrimerFollowUp,
   streamTutorTurn,
+  supportsCustomTemperature,
   windowChatHistory,
   withModelFallback,
 } from './index';
@@ -524,6 +525,48 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     });
     expect(buildProviderOptions('google', 'gemini-decision-2', 'fast_decision')).toBeUndefined();
     expect(buildProviderOptions('google', 'gemini-2.0-flash', 'tutor_chat')).toBeUndefined();
+
+    // OpenAI reasoning effort (medium for deep eval/curriculum, low for chat/lite) & custom-temperature gating
+    expect(buildProviderOptions('openai', 'gpt-6.2-terra', 'tutor_chat')).toEqual({
+      openai: { reasoningEffort: 'low' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-6.2-terra', 'structured_eval')).toEqual({
+      openai: { reasoningEffort: 'medium' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-6.2-terra', 'curriculum_design')).toEqual({
+      openai: { reasoningEffort: 'medium' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-6.1-luna', 'fast_decision')).toEqual({
+      openai: { reasoningEffort: 'low' },
+    });
+    expect(buildProviderOptions('openai', 'o4-mini', 'structured_eval')).toEqual({
+      openai: { reasoningEffort: 'medium' },
+    });
+    expect(buildProviderOptions('openai', 'gpt-4.1-mini', 'tutor_chat')).toBeUndefined();
+    expect(buildProviderOptions('openai', 'gpt-5-chat-latest', 'tutor_chat')).toBeUndefined();
+    expect(supportsCustomTemperature('openai', 'gpt-6.2-terra')).toBe(false);
+    expect(supportsCustomTemperature('openai', 'gpt-6.1-luna')).toBe(false);
+    expect(supportsCustomTemperature('openai', 'o4-mini')).toBe(false);
+    expect(supportsCustomTemperature('openai', 'gpt-4.1-mini')).toBe(true);
+    expect(supportsCustomTemperature('openai', 'gpt-5-chat-latest')).toBe(true);
+
+    // Anthropic ephemeral prompt caching + Claude 5.x/4.6+ adaptive effort & temperature gating
+    expect(buildProviderOptions('anthropic', 'claude-sonnet-5-6', 'tutor_chat')).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' }, effort: 'low' },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-sonnet-5-6', 'structured_eval')).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' }, effort: 'medium' },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-haiku-5-6', 'fast_decision')).toEqual({
+      anthropic: { effort: 'low' },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-sonnet-4-5', 'tutor_chat')).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' } },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-haiku-4-5', 'fast_decision')).toBeUndefined();
+    expect(supportsCustomTemperature('anthropic', 'claude-sonnet-5-6')).toBe(false);
+    expect(supportsCustomTemperature('anthropic', 'claude-haiku-5-5')).toBe(false);
+    expect(supportsCustomTemperature('anthropic', 'claude-sonnet-4-5')).toBe(true);
   });
 });
 
@@ -924,6 +967,68 @@ describe('Task-Based Model Router & Automatic Tier Fallback', () => {
       deep: 'gemini-3.10-pro-preview',
       balanced: 'gemini-3.8-flash',
       lite: 'gemini-4.0-flash-lite',
+    });
+
+    // OpenAI Terra/Luna catalog: picks newest Terra for deep & balanced and newest Luna for lite
+    const openAiTerraLunaCatalog = [
+      'gpt-5.6-luna',
+      'gpt-5.6-terra',
+      'gpt-6-luna',
+      'gpt-6-sol',
+      'gpt-6.1-luna',
+      'gpt-6.1-terra',
+      'gpt-6.2-astra',
+      'gpt-6.2-sol',
+      'gpt-6.2-terra',
+    ];
+    expect(resolveTierModelsForProvider('openai', openAiTerraLunaCatalog)).toEqual({
+      deep: 'gpt-6.2-terra',
+      balanced: 'gpt-6.2-terra',
+      lite: 'gpt-6.1-luna',
+    });
+
+    // OpenAI fallback catalog (without Terra/Luna): picks newest flagship/mini/nano and excludes pro/codex
+    const openAiCatalog = [
+      'gpt-4.1',
+      'gpt-4.1-mini',
+      'gpt-4.1-mini-2025-04-14',
+      'gpt-4.1-nano',
+      'gpt-4o',
+      'gpt-5',
+      'gpt-5-codex',
+      'gpt-5-mini',
+      'gpt-5-nano',
+      'gpt-5.4',
+      'gpt-5.4-mini',
+      'gpt-5.4-nano',
+      'gpt-5.4-pro',
+    ];
+    expect(resolveTierModelsForProvider('openai', openAiCatalog)).toEqual({
+      deep: 'gpt-5.4',
+      balanced: 'gpt-5.4-mini',
+      lite: 'gpt-5.4-nano',
+    });
+
+    // Anthropic ascending catalog: picks newest canonical Sonnet & Haiku (5.6 > 5.5 > 4.6), excludes Opus from Auto
+    const anthropicCatalog = [
+      'claude-3-5-haiku-20241022',
+      'claude-3-7-sonnet-20250219',
+      'claude-haiku-4-5',
+      'claude-haiku-4-5-20251001',
+      'claude-haiku-5-5',
+      'claude-haiku-5-6',
+      'claude-opus-5-6',
+      'claude-sonnet-4-20250514',
+      'claude-sonnet-4-5',
+      'claude-sonnet-4-6',
+      'claude-sonnet-5',
+      'claude-sonnet-5-5',
+      'claude-sonnet-5-6',
+    ];
+    expect(resolveTierModelsForProvider('anthropic', anthropicCatalog)).toEqual({
+      deep: 'claude-sonnet-5-6',
+      balanced: 'claude-sonnet-5-6',
+      lite: 'claude-haiku-5-6',
     });
   });
 
