@@ -491,7 +491,11 @@ export async function streamNodePrimer({
       });
 
       const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-      const providerOptions = buildProviderOptions(providerId, activeModelId);
+      const providerOptions = buildProviderOptions(
+        providerId,
+        activeModelId,
+        'primer_exposition',
+      );
       const result = streamText({
         model,
         system,
@@ -902,7 +906,11 @@ export async function streamPrimerFollowUp({
       });
 
       const linkedAbort = createLinkedStreamAbort(signal, inactivityTimeoutMs);
-      const providerOptions = buildProviderOptions(providerId, activeModelId);
+      const providerOptions = buildProviderOptions(
+        providerId,
+        activeModelId,
+        'primer_exposition',
+      );
       const result = streamText({
         model,
         system,

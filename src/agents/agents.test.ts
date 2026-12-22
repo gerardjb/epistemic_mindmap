@@ -499,6 +499,31 @@ describe('Cartographer JSON extraction fallback (free/non-strict models)', () =>
     });
     expect(buildProviderOptions('openrouter', 'google/gemma-4-26b-a4b-it:free')).toBeUndefined();
     expect(buildProviderOptions('openrouter', 'z-ai/glm-5.3:free')).toBeUndefined();
+
+    // Task-aware Google Gemini thinkingConfig options
+    expect(buildProviderOptions('google', 'gemini-4-hydrogen', 'tutor_chat')).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'low' } },
+    });
+    expect(buildProviderOptions('google', 'gemini-helium', 'structured_eval')).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'low' } },
+    });
+    expect(buildProviderOptions('google', 'gemini-3.5-flash-lite', 'fast_decision')).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'minimal' } },
+    });
+    expect(buildProviderOptions('google', 'gemini-3.8-flash', 'fast_decision')).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'low' } },
+    });
+    expect(buildProviderOptions('google', 'gemini-2.5-flash', 'fast_decision')).toEqual({
+      google: { thinkingConfig: { thinkingBudget: 0 } },
+    });
+    expect(buildProviderOptions('google', 'gemini-2.5-pro', 'fast_decision')).toEqual({
+      google: { thinkingConfig: { thinkingBudget: 128 } },
+    });
+    expect(buildProviderOptions('google', 'gemini-2.5-pro', 'structured_eval')).toEqual({
+      google: { thinkingConfig: { thinkingBudget: 512 } },
+    });
+    expect(buildProviderOptions('google', 'gemini-decision-2', 'fast_decision')).toBeUndefined();
+    expect(buildProviderOptions('google', 'gemini-2.0-flash', 'tutor_chat')).toBeUndefined();
   });
 });
 

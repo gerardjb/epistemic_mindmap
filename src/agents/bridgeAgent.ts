@@ -311,7 +311,11 @@ export async function generateBridgeNodes(
             : '';
 
         try {
-          const providerOptions = buildProviderOptions(options.providerId, activeModelId);
+          const providerOptions = buildProviderOptions(
+            options.providerId,
+            activeModelId,
+            'bridge_generation',
+          );
           if (!useJsonTextFallback) {
             const result = await generateText({
               model,

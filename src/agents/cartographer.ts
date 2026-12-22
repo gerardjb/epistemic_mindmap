@@ -247,7 +247,11 @@ export async function evaluateSessionTranscript({
             : '';
 
         try {
-          const providerOptions = buildProviderOptions(providerId, activeModelId);
+          const providerOptions = buildProviderOptions(
+            providerId,
+            activeModelId,
+            'structured_eval',
+          );
           if (!useJsonTextFallback) {
             const result = await generateText({
               model,
