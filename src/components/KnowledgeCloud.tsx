@@ -52,6 +52,7 @@ type CanvasPalette = {
   linkDefault: string;
   linkAnalogous: string;
   linkPrerequisite: string;
+  linkPrerequisiteArrow: string;
   linkFogged: string;
   masteredFill: string;
   masteredRing: string;
@@ -90,7 +91,8 @@ const LIGHT_PALETTE: CanvasPalette = {
   background: '#f8fafc',
   linkDefault: 'rgba(100, 116, 139, 0.26)',
   linkAnalogous: 'rgba(139, 92, 246, 0.42)',
-  linkPrerequisite: 'rgba(79, 70, 229, 0.56)',
+  linkPrerequisite: 'rgba(79, 70, 229, 0.65)',
+  linkPrerequisiteArrow: '#4f46e5',
   linkFogged: 'rgba(148, 163, 184, 0.12)',
   masteredFill: '#4f46e5',
   masteredRing: '#10b981',
@@ -129,7 +131,8 @@ const DARK_PALETTE: CanvasPalette = {
   background: '#020617',
   linkDefault: 'rgba(148, 163, 184, 0.22)',
   linkAnalogous: 'rgba(167, 139, 250, 0.42)',
-  linkPrerequisite: 'rgba(129, 140, 248, 0.62)',
+  linkPrerequisite: 'rgba(129, 140, 248, 0.72)',
+  linkPrerequisiteArrow: '#a5b4fc',
   linkFogged: 'rgba(100, 116, 139, 0.12)',
   masteredFill: '#6366f1',
   masteredRing: '#34d399',
@@ -290,6 +293,14 @@ export function KnowledgeCloud({
     () => new Set(chartedDomains.map((d) => d.domain)),
     [chartedDomains],
   );
+  const potentialFoggedCount = useMemo(() => {
+    if (!fogVisibilityByNodeId) return 0;
+    let count = 0;
+    for (const node of graph.nodes) {
+      if (fogVisibilityByNodeId[node.id] === 'fogged') count += 1;
+    }
+    return count;
+  }, [fogVisibilityByNodeId, graph.nodes]);
 
   // Detect live proficiency jumps / mastery unlocks on the active graph and enqueue
   // lightweight allocation-free canvas ripples.
@@ -936,11 +947,11 @@ export function KnowledgeCloud({
           link.relation === 'analogous' ? LINK_DASH_ANALOGOUS : null
         }
         linkDirectionalArrowLength={(link: ForceCloudLink) =>
-          link.relation === 'prerequisite' ? (isLinkBothFogged(link) ? 3 : 5.5) : 0
+          link.relation === 'prerequisite' ? (isLinkBothFogged(link) ? 5 : 9.5) : 0
         }
-        linkDirectionalArrowRelPos={0.85}
+        linkDirectionalArrowRelPos={0.5}
         linkDirectionalArrowColor={(link: ForceCloudLink) =>
-          isLinkBothFogged(link) ? palette.linkFogged : palette.linkPrerequisite
+          isLinkBothFogged(link) ? palette.linkFogged : palette.linkPrerequisiteArrow
         }
         onNodeClick={(node: ForceCloudNode) => {
           onSelectNode(node.id);
@@ -1052,7 +1063,7 @@ export function KnowledgeCloud({
         )}
       </div>
 
-      <div className="pointer-events-auto absolute bottom-4 left-4 hidden flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs text-slate-700 shadow-sm backdrop-blur-md sm:flex dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-200">
+      <div className="pointer-events-auto absolute bottom-4 left-4 hidden max-w-[calc(100%-4.75rem)] flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs text-slate-700 shadow-sm backdrop-blur-md sm:flex dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-200">
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-indigo-600 ring-2 ring-emerald-500 dark:bg-indigo-500 dark:ring-emerald-400" />
           Mastered
@@ -1086,16 +1097,16 @@ export function KnowledgeCloud({
       </div>
 
       {/* Floating Canvas Controls (Fog-of-War + Zoom) */}
-      <div className="pointer-events-auto absolute right-3 bottom-3 flex flex-col gap-1.5 sm:right-4 sm:bottom-4">
+      <div className="pointer-events-auto absolute right-3 bottom-3 flex flex-col items-end gap-1.5 sm:right-4 sm:bottom-4">
         {onToggleFogOfWar && gamificationLevel !== 'off' && (
           <button
             type="button"
             onClick={() => onToggleFogOfWar(!fogOfWarEnabled)}
             aria-pressed={fogOfWarEnabled}
-            className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm backdrop-blur-md transition ${
+            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-sm backdrop-blur-md transition ${
               fogOfWarEnabled
                 ? 'border-indigo-400 bg-indigo-600 text-white hover:bg-indigo-700 dark:border-indigo-400 dark:bg-indigo-500 dark:hover:bg-indigo-400'
-                : 'border-slate-200 bg-white/90 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800'
+                : 'border-slate-200 bg-white/92 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800'
             }`}
             aria-label={fogOfWarEnabled ? 'Disable Fog of War exploration mode' : 'Enable Fog of War exploration mode'}
             title={
@@ -1104,7 +1115,14 @@ export function KnowledgeCloud({
                 : 'Fog of War OFF — click to veil uncharted frontier nodes in exploration mist'
             }
           >
-            {fogOfWarEnabled ? <CloudFog className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            {fogOfWarEnabled ? <CloudFog className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+            <span className="hidden sm:inline">
+              {fogOfWarEnabled
+                ? potentialFoggedCount > 0
+                  ? `Fog ON · ${potentialFoggedCount} veiled`
+                  : 'Fog ON'
+                : 'Fog of War'}
+            </span>
           </button>
         )}
         <button
