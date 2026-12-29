@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { generateBridgeNodes, generateKnowledgeCartridge } from '../agents';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
+  MASTERY_THRESHOLD,
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
   addBridgePathToGraph,
@@ -19,6 +20,7 @@ import {
   computePrerequisiteEntryRoots,
   computeRadialTargetRadiusPx,
   enforceTranscriptMasteryFloor,
+  isConfidenceCalibrated,
   isMastered,
   mergeNodeEmbeddingsIntoGraph,
   needsReview,
@@ -87,12 +89,14 @@ export type {
   TopicGraphFitAssessment,
 };
 export {
+  MASTERY_THRESHOLD,
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
   computeEffectiveLinkDistancePx,
   computeLinkDistancePx,
   computePrerequisiteEntryRoots,
   computeRadialTargetRadiusPx,
+  isConfidenceCalibrated,
 };
 
 export type ExploreFreeformTopicResult =
