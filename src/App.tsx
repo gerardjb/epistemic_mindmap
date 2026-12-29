@@ -90,6 +90,7 @@ export function App() {
     clearStatusNotice,
     setSocraticStrict,
     setCrossSpaceAnchorsEnabled,
+    effectiveGamificationLevel,
     selectProfile,
     createProfile,
     deleteProfile,
@@ -733,6 +734,7 @@ export function App() {
             onAddPrerequisiteChain={addPrerequisiteChainToActiveGraph}
             onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
             onSelectNode={handleJumpToPrerequisiteNode}
+            gamificationLevel={effectiveGamificationLevel}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onClose={closeChallenge}
           />

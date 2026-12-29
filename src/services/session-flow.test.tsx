@@ -121,6 +121,7 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
           onAddPrerequisiteChain={atlas.addPrerequisiteChainToActiveGraph}
           onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
           onSelectNode={handleJumpToPrerequisiteNode}
+          gamificationLevel={atlas.effectiveGamificationLevel}
           onOpenSettings={() => {}}
           onClose={atlas.closeChallenge}
         />
@@ -1184,5 +1185,80 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.spaceLinks).toHaveLength(1);
     expect(latestAtlas.spaceLinks[0]?.profileId).toBe(restoredProfile.profileId);
     expect(latestAtlas.crossSpaceAnchorsEnabled).toBe(false);
+  });
+
+  it('renders MasteryCeremonyCard unlock celebration and Confidence Calibration reveal on Challenge evaluation', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // Enable full ceremony mode and open a decayed REVIEW node (bayesian_inference starts at 0.78)
+    await act(async () => {
+      await latestAtlas.setGamificationLevel('full');
+      latestAtlas.openChallengeForNode('bayesian_inference');
+    });
+    await flushPromises(3);
+
+    // Select "Solid Mechanism" self-confidence check-in before answering
+    const solidBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Solid Mechanism'),
+    )!;
+    expect(solidBtn).toBeDefined();
+    await act(async () => {
+      solidBtn.click();
+    });
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    const sendButton = container.querySelector(
+      'button[aria-label="Send response"]',
+    ) as HTMLButtonElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(
+        textarea,
+        'Because Bayes theorem multiplies the prior belief by the likelihood of new observations, repeated strong evidence overcomes a stubborn prior and updates the posterior distribution.',
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton.click();
+    });
+    await flushPromises(3);
+
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    )!;
+    await act(async () => {
+      evalButton.click();
+    });
+    await flushPromises(4);
+
+    // Ceremony card rendered with Mastery Gate Unlocked, 80%+ progressbar, and Calibrated Mastery reveal
+    const ceremonyCard = container.querySelector('[data-testid="mastery-ceremony-card"]');
+    expect(ceremonyCard).not.toBeNull();
+    expect(ceremonyCard?.textContent).toContain('Mastery Gate Unlocked!');
+    const progressBar = container.querySelector('[role="progressbar"]');
+    expect(Number(progressBar?.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(80);
+
+    const calibrationReveal = container.querySelector(
+      '[data-testid="confidence-calibration-reveal"]',
+    );
+    expect(calibrationReveal).not.toBeNull();
+    expect(calibrationReveal?.textContent).toContain('Calibrated Mastery');
   });
 });
