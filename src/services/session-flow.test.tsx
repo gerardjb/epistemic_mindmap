@@ -7,7 +7,7 @@ import { ExploreTopicBar, type DistalTopicNudge } from '../components/ExploreTop
 import { PrimerDrawer } from '../components/PrimerDrawer';
 import { RigorControlBadge, RigorShiftBanner } from '../components/RigorControlBadge';
 import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
-import { BenchmarkComparisonSchema, type AudienceLevel, type RemediationSpaceSuggestion } from '../schema';
+import { BenchmarkComparisonSchema, type AudienceLevel, type ChallengeFormat, type RemediationSpaceSuggestion } from '../schema';
 import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
 import { pickDefaultBaselineModel, runRoutingBenchmark } from './benchmark';
 import type { EmbedderClient } from './embedderClient';
@@ -24,10 +24,16 @@ if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
 type HarnessProps = {
   store: AtlasPersistenceStore;
   embedder?: EmbedderClient;
+  defaultChallengeFormat?: ChallengeFormat | null;
   onExpose: (api: ReturnType<typeof useAtlasState>) => void;
 };
 
-function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
+function MockSessionHarness({
+  store,
+  embedder,
+  defaultChallengeFormat = 'socratic',
+  onExpose,
+}: HarnessProps) {
   const atlas = useAtlasState({ store, embedder });
   const [distalNudge, setDistalNudge] = useState<DistalTopicNudge | null>(null);
   const [createSpaceDraft, setCreateSpaceDraft] = useState<{
@@ -134,6 +140,7 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
           existingNodeIds={atlas.activeGraph.nodes.map((n) => n.id)}
           providerId="mock"
           modelId="epistemic-mock-v1"
+          initialFormat={defaultChallengeFormat ?? undefined}
           apiKey={null}
           mockChunkDelayMs={0}
           onCommitEvaluation={atlas.applySessionEvaluation}
@@ -1753,5 +1760,65 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
       'self_attention_transformers',
     );
     expect(regeneratedAtL1?.rigorLevel).toBe('foundations');
+  });
+
+  it('cues the learner to pick a practice mode with the Mastery Gate reminder before starting any session stream', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          defaultChallengeFormat={null}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // Open a decayed REVIEW node without an initialFormat -> Mode Picker appears, NO Socratic textarea/stream yet
+    await act(async () => {
+      latestAtlas.openChallengeForNode('bayesian_inference');
+    });
+    await flushPromises(4);
+
+    expect(container.querySelector('[aria-label="Choose practice mode"]')).not.toBeNull();
+    expect(container.textContent).toContain('Only Socratic Challenge unlocks Mastery (80%+)');
+    expect(container.textContent).toContain('Multiple Choice (MCQ)');
+    expect(container.textContent).toContain('Free-Form Drill');
+    expect(container.querySelector('textarea')).toBeNull();
+
+    // Clicking the Socratic Challenge card launches the Socratic tutor stream
+    const socraticCard = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Socratic Challenge'),
+    )!;
+    expect(socraticCard).toBeDefined();
+    await act(async () => {
+      socraticCard.click();
+    });
+    await flushPromises(4);
+
+    expect(container.querySelector('[aria-label="Choose practice mode"]')).toBeNull();
+    expect(container.querySelector('textarea')).not.toBeNull();
+
+    // Opening a different node resets cleanly back to the Mode Picker, where MCQ launches directly
+    await act(async () => {
+      latestAtlas.openChallengeForNode('self_attention_transformers');
+    });
+    await flushPromises(4);
+
+    expect(container.querySelector('[aria-label="Choose practice mode"]')).not.toBeNull();
+    const mcqCard = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Multiple Choice (MCQ)'),
+    )!;
+    await act(async () => {
+      mcqCard.click();
+    });
+    await flushPromises(6);
+
+    expect(container.querySelector('[aria-label="Multiple choice options"]')).not.toBeNull();
   });
 });

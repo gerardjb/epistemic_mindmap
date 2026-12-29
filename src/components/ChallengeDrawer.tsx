@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   Compass,
   Layers,
+  ListChecks,
   Loader2,
+  Lock,
+  MessageSquareText,
   Mic,
   MicOff,
+  PenLine,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -141,7 +146,7 @@ export function ChallengeDrawer({
   evalFallbackModelIds,
   practiceModelId,
   practiceFallbackModelIds,
-  initialFormat = 'socratic',
+  initialFormat,
   routingMode,
   apiKey,
   mockChunkDelayMs,
@@ -154,7 +159,7 @@ export function ChallengeDrawer({
   onOpenSettings,
   onClose,
 }: ChallengeDrawerProps) {
-  const [format, setFormat] = useState<ChallengeFormat>(initialFormat);
+  const [format, setFormat] = useState<ChallengeFormat | null>(initialFormat ?? null);
   const [draft, setDraft] = useState('');
   const [confidence, setConfidence] = useState<ConfidenceLevel | null>(null);
   const lastConfidenceRef = useRef<ConfidenceLevel | null>(null);
@@ -165,7 +170,7 @@ export function ChallengeDrawer({
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setFormat(initialFormat);
+    setFormat(initialFormat ?? null);
   }, [initialFormat, sessionContext.targetNode.id]);
 
   const {
@@ -368,7 +373,7 @@ export function ChallengeDrawer({
                 setEvaluatedConfidence(undefined);
                 restartSession();
               }}
-              disabled={isStreaming || isEvaluating}
+              disabled={format === null || isStreaming || isEvaluating}
               className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               aria-label="Restart Socratic session"
               title="Restart session"
@@ -464,7 +469,125 @@ export function ChallengeDrawer({
         </div>
       </div>
 
-      {format === 'mcq' ? (
+      {format === null ? (
+        <div
+          aria-label="Choose practice mode"
+          className="flex-1 space-y-4 overflow-y-auto px-5 py-5"
+        >
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Choose how to practice &ldquo;{activeContext.targetNode.label}&rdquo;
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Pick a mode below to begin—no AI tokens are used until you choose.
+            </p>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200/90 bg-indigo-50/80 p-3 text-xs text-indigo-950 dark:border-indigo-500/35 dark:bg-indigo-950/40 dark:text-indigo-100">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <div className="space-y-1 leading-relaxed">
+              <div className="font-semibold">
+                Only Socratic Challenge unlocks Mastery (80%+)
+              </div>
+              <p className="text-[11.5px] opacity-90">
+                Multiple Choice and Free-Form Drill build fluency up to 79% and surface
+                misconceptions. To cross the 80% Mastery Gate, explain the causal{' '}
+                <em>why</em> and <em>how</em> in a Socratic session.
+              </p>
+              {activeContext.sessionMode === 'REVIEW' && (
+                <p className="text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
+                  Review tip: Socratic gives full FSRS stability growth; a passed Free-Form
+                  Drill can also rescue faded mastered concepts.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setFormat('socratic')}
+              className="group flex w-full items-start gap-3 rounded-2xl border-2 border-indigo-300/90 bg-indigo-50/55 p-3.5 text-left shadow-2xs transition hover:border-indigo-500 hover:bg-indigo-50 dark:border-indigo-500/45 dark:bg-indigo-950/30 dark:hover:border-indigo-400 dark:hover:bg-indigo-950/55"
+            >
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-2xs dark:bg-indigo-500">
+                <MessageSquareText className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Socratic Challenge
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                    <Sparkles className="h-2.5 w-2.5" />
+                    Unlocks Mastery (80%+)
+                  </span>
+                  {(activeContext.sessionMode === 'REVIEW' ||
+                    activeContext.targetNode.currentProficiency >= 0.65) && (
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/25 dark:text-indigo-200">
+                      Recommended
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  Guided causal dialogue. Articulate the underlying mechanism in your own words
+                  to crack the Mastery Gate and earn full FSRS retention stability.
+                </p>
+              </div>
+              <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-indigo-500 transition group-hover:translate-x-0.5 dark:text-indigo-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFormat('mcq')}
+              className="group flex w-full items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-2xs transition hover:border-sky-400 hover:bg-sky-50/40 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-sky-500/50 dark:hover:bg-sky-950/25"
+            >
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+                <ListChecks className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Multiple Choice (MCQ)
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    Fluency up to 79%
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Quick recognition warmup (4–6 targeted items). Spots distractor misconceptions
+                  and hands off directly to Socratic when ready.
+                </p>
+              </div>
+              <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-sky-500" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFormat('drill')}
+              className="group flex w-full items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-2xs transition hover:border-teal-400 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-teal-500/50 dark:hover:bg-teal-950/25"
+            >
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300">
+                <PenLine className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Free-Form Drill
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    Active Practice · up to 79%
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Short-answer, numeric, or algebraic problems graded locally with math
+                  equivalence—great for arithmetic, formulas, and procedural fluency.
+                </p>
+              </div>
+              <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-teal-500" />
+            </button>
+          </div>
+        </div>
+      ) : format === 'mcq' ? (
         <McqPracticeLoop
           sessionContext={sessionContext}
           providerId={providerId}
