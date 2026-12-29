@@ -96,6 +96,8 @@ export function App() {
     setSocraticStrict,
     setCrossSpaceAnchorsEnabled,
     setGamificationLevel,
+    fogOfWarEnabled,
+    setFogOfWarEnabled,
     selectProfile,
     createProfile,
     deleteProfile,
@@ -680,6 +682,11 @@ export function App() {
               theme={theme}
               selectedNodeId={selectedNodeId}
               onSelectNode={selectNode}
+              fogOfWarEnabled={fogOfWarEnabled}
+              fogVisibilityByNodeId={gamificationSummary.fogVisibilityByNodeId}
+              onToggleFogOfWar={(enabled) => void setFogOfWarEnabled(enabled)}
+              domainMastery={gamificationSummary.domainMastery}
+              gamificationLevel={effectiveGamificationLevel}
             />
             {!selectedNode && !isChallengeOpen && !isPrimerOpen && (
               <WelcomeBanner

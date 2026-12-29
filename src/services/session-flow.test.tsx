@@ -1267,4 +1267,38 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     );
     expect(persistedActive?.gamificationLevel).toBe('subtle');
   });
+
+  it('persists Fog-of-War exploration toggle per profile and computes live fog visibility across nodes', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    expect(latestAtlas.fogOfWarEnabled).toBe(false);
+    // Active ML starter graph has illuminated visited nodes and at least one visible/fogged unvisited node
+    const fogValues = Object.values(latestAtlas.gamificationSummary.fogVisibilityByNodeId);
+    expect(fogValues).toContain('illuminated');
+
+    await act(async () => {
+      await latestAtlas.setFogOfWarEnabled(true);
+    });
+    await flushPromises(2);
+
+    expect(latestAtlas.fogOfWarEnabled).toBe(true);
+    const persistedProfiles = await store.listProfiles();
+    const persistedActive = persistedProfiles.find(
+      (p) => p.profileId === latestAtlas.activeProfile.profileId,
+    );
+    expect(persistedActive?.fogOfWarEnabled).toBe(true);
+  });
 });

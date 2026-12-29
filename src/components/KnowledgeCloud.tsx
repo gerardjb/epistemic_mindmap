@@ -4,12 +4,29 @@ import ForceGraph2D, {
   type LinkObject,
   type NodeObject,
 } from 'react-force-graph-2d';
-import { HelpCircle, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { EdgeRelation, KnowledgeGraph, KnowledgeNode } from '../schema';
+import {
+  Award,
+  CloudFog,
+  Eye,
+  HelpCircle,
+  Maximize2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type {
+  DomainMasteryStatus,
+  EdgeRelation,
+  FogVisibility,
+  GamificationLevel,
+  KnowledgeGraph,
+  KnowledgeNode,
+} from '../schema';
 import {
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
   computeEffectiveLinkDistancePx,
+  computePrerequisiteEntryRoots,
   computeRadialTargetRadiusPx,
   type ComputedNodeMetrics,
   type NodeVisualCategory,
@@ -34,6 +51,9 @@ type CanvasPalette = {
   background: string;
   linkDefault: string;
   linkAnalogous: string;
+  linkPrerequisite: string;
+  linkPrerequisiteArrow: string;
+  linkFogged: string;
   masteredFill: string;
   masteredRing: string;
   learningFill: string;
@@ -45,6 +65,18 @@ type CanvasPalette = {
   scaffoldStroke: string;
   frontierFill: string;
   frontierStroke: string;
+  entryRootRing: string;
+  entryRootBadgeBg: string;
+  entryRootBadgeText: string;
+  fogHalo: string;
+  fogFill: string;
+  fogStroke: string;
+  fogLabelBg: string;
+  fogLabelText: string;
+  chartedCrestFill: string;
+  chartedCrestStroke: string;
+  rippleMastery: string;
+  rippleProgress: string;
   ringTrack: string;
   selectedHalo: string;
   labelBg: string;
@@ -57,8 +89,11 @@ type CanvasPalette = {
 
 const LIGHT_PALETTE: CanvasPalette = {
   background: '#f8fafc',
-  linkDefault: 'rgba(100, 116, 139, 0.28)',
+  linkDefault: 'rgba(100, 116, 139, 0.26)',
   linkAnalogous: 'rgba(139, 92, 246, 0.42)',
+  linkPrerequisite: 'rgba(79, 70, 229, 0.65)',
+  linkPrerequisiteArrow: '#4f46e5',
+  linkFogged: 'rgba(148, 163, 184, 0.12)',
   masteredFill: '#4f46e5',
   masteredRing: '#10b981',
   learningFill: '#6366f1',
@@ -70,6 +105,18 @@ const LIGHT_PALETTE: CanvasPalette = {
   scaffoldStroke: '#0284c7',
   frontierFill: 'rgba(148, 163, 184, 0.14)',
   frontierStroke: '#64748b',
+  entryRootRing: 'rgba(13, 148, 136, 0.72)',
+  entryRootBadgeBg: 'rgba(13, 148, 136, 0.92)',
+  entryRootBadgeText: '#ffffff',
+  fogHalo: 'rgba(148, 163, 184, 0.22)',
+  fogFill: 'rgba(203, 213, 225, 0.42)',
+  fogStroke: 'rgba(100, 116, 139, 0.36)',
+  fogLabelBg: 'rgba(241, 245, 249, 0.78)',
+  fogLabelText: '#94a3b8',
+  chartedCrestFill: '#f59e0b',
+  chartedCrestStroke: '#ffffff',
+  rippleMastery: '#10b981',
+  rippleProgress: '#6366f1',
   ringTrack: 'rgba(148, 163, 184, 0.35)',
   selectedHalo: 'rgba(79, 70, 229, 0.28)',
   labelBg: 'rgba(255, 255, 255, 0.88)',
@@ -82,8 +129,11 @@ const LIGHT_PALETTE: CanvasPalette = {
 
 const DARK_PALETTE: CanvasPalette = {
   background: '#020617',
-  linkDefault: 'rgba(148, 163, 184, 0.24)',
+  linkDefault: 'rgba(148, 163, 184, 0.22)',
   linkAnalogous: 'rgba(167, 139, 250, 0.42)',
+  linkPrerequisite: 'rgba(129, 140, 248, 0.72)',
+  linkPrerequisiteArrow: '#a5b4fc',
+  linkFogged: 'rgba(100, 116, 139, 0.12)',
   masteredFill: '#6366f1',
   masteredRing: '#34d399',
   learningFill: '#818cf8',
@@ -95,6 +145,18 @@ const DARK_PALETTE: CanvasPalette = {
   scaffoldStroke: '#38bdf8',
   frontierFill: 'rgba(148, 163, 184, 0.10)',
   frontierStroke: '#94a3b8',
+  entryRootRing: 'rgba(45, 212, 191, 0.78)',
+  entryRootBadgeBg: 'rgba(20, 184, 166, 0.92)',
+  entryRootBadgeText: '#020617',
+  fogHalo: 'rgba(51, 65, 85, 0.36)',
+  fogFill: 'rgba(30, 41, 59, 0.56)',
+  fogStroke: 'rgba(100, 116, 139, 0.36)',
+  fogLabelBg: 'rgba(15, 23, 42, 0.74)',
+  fogLabelText: '#64748b',
+  chartedCrestFill: '#fbbf24',
+  chartedCrestStroke: '#020617',
+  rippleMastery: '#34d399',
+  rippleProgress: '#818cf8',
   ringTrack: 'rgba(71, 85, 105, 0.55)',
   selectedHalo: 'rgba(129, 140, 248, 0.36)',
   labelBg: 'rgba(15, 23, 42, 0.84)',
@@ -108,9 +170,18 @@ const DARK_PALETTE: CanvasPalette = {
 // Pre-allocated dash arrays so canvas callbacks remain allocation-free inside animation frames.
 const DASH_SCAFFOLD: number[] = [3, 2.5];
 const DASH_FRONTIER: number[] = [2, 3];
+const DASH_ENTRY_ROOT: number[] = [3.5, 2];
+const DASH_FOG: number[] = [1.5, 3];
 const DASH_NONE: number[] = [];
 const DASH_BOUNDARY_RING: number[] = [6, 6];
 const LINK_DASH_ANALOGOUS: number[] = [4, 3];
+
+type MasteryRipple = {
+  nodeId: string;
+  startedAt: number;
+  durationMs: number;
+  isMasteryUnlock: boolean;
+};
 
 export type EpistemicDebugSnapshot = {
   graphId: string;
@@ -118,12 +189,18 @@ export type EpistemicDebugSnapshot = {
   nodeCount: number;
   edgeCount: number;
   selectedNodeId: string | null;
+  fogOfWarEnabled: boolean;
+  foggedCount: number;
+  entryRootIds: string[];
+  prerequisiteEdgeCount: number;
   categories: Record<NodeVisualCategory, number>;
   nodes: Array<{
     id: string;
     label: string;
     status: KnowledgeNode['status'];
     visualCategory: NodeVisualCategory;
+    fogVisibility: FogVisibility;
+    isEntryRoot: boolean;
     score: number;
     retentionProbability: number;
     needsReview: boolean;
@@ -147,6 +224,11 @@ export type KnowledgeCloudProps = {
   theme: Theme;
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string | null) => void;
+  fogOfWarEnabled?: boolean;
+  fogVisibilityByNodeId?: Record<string, FogVisibility>;
+  onToggleFogOfWar?: (enabled: boolean) => void;
+  domainMastery?: readonly DomainMasteryStatus[];
+  gamificationLevel?: GamificationLevel;
 };
 
 export function KnowledgeCloud({
@@ -155,6 +237,11 @@ export function KnowledgeCloud({
   theme,
   selectedNodeId,
   onSelectNode,
+  fogOfWarEnabled = false,
+  fogVisibilityByNodeId,
+  onToggleFogOfWar,
+  domainMastery,
+  gamificationLevel = 'subtle',
 }: KnowledgeCloudProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<ForceGraphMethods<ForceCloudNode, ForceCloudLink> | undefined>(undefined);
@@ -180,8 +267,77 @@ export function KnowledgeCloud({
   const nodeByIdRef = useRef<Map<string, KnowledgeNode>>(new Map());
   const nodeMetricsRef = useRef<Map<string, ComputedNodeMetrics>>(nodeMetrics);
   nodeMetricsRef.current = nodeMetrics;
+  const ripplesRef = useRef<MasteryRipple[]>([]);
+  const prevNodeStateRef = useRef<{
+    graphId: string;
+    scores: Map<string, { score: number; mastered: boolean }>;
+  }>({ graphId: graph.id, scores: new Map() });
 
   const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const fogActive = fogOfWarEnabled && gamificationLevel !== 'off';
+
+  const entryRootIds = useMemo(() => computePrerequisiteEntryRoots(graph), [graph]);
+  const visitedCount = useMemo(
+    () => graph.nodes.filter((n) => n.status === 'VISITED').length,
+    [graph.nodes],
+  );
+  const hasPrerequisiteEdges = useMemo(
+    () => graph.edges.some((e) => e.relation === 'prerequisite'),
+    [graph.edges],
+  );
+  const chartedDomains = useMemo(
+    () => (domainMastery ?? []).filter((d) => d.isCharted),
+    [domainMastery],
+  );
+  const chartedDomainSet = useMemo(
+    () => new Set(chartedDomains.map((d) => d.domain)),
+    [chartedDomains],
+  );
+  const potentialFoggedCount = useMemo(() => {
+    if (!fogVisibilityByNodeId) return 0;
+    let count = 0;
+    for (const node of graph.nodes) {
+      if (fogVisibilityByNodeId[node.id] === 'fogged') count += 1;
+    }
+    return count;
+  }, [fogVisibilityByNodeId, graph.nodes]);
+
+  // Detect live proficiency jumps / mastery unlocks on the active graph and enqueue
+  // lightweight allocation-free canvas ripples.
+  useEffect(() => {
+    const prev = prevNodeStateRef.current;
+    if (prev.graphId !== graph.id) {
+      const nextScores = new Map<string, { score: number; mastered: boolean }>();
+      for (const n of graph.nodes) {
+        nextScores.set(n.id, {
+          score: n.proficiency.score,
+          mastered: nodeMetrics.get(n.id)?.visualCategory === 'VISITED_MASTERED',
+        });
+      }
+      prevNodeStateRef.current = { graphId: graph.id, scores: nextScores };
+      ripplesRef.current = [];
+      return;
+    }
+
+    const now = performance.now();
+    for (const n of graph.nodes) {
+      const isMasteredNow = nodeMetrics.get(n.id)?.visualCategory === 'VISITED_MASTERED';
+      const prior = prev.scores.get(n.id);
+      if (prior && gamificationLevel !== 'off') {
+        const crossedMastery = !prior.mastered && isMasteredNow;
+        const roseMeaningfully = n.proficiency.score - prior.score >= 0.04;
+        if (crossedMastery || roseMeaningfully) {
+          ripplesRef.current.push({
+            nodeId: n.id,
+            startedAt: now,
+            durationMs: crossedMastery ? 1700 : 1150,
+            isMasteryUnlock: crossedMastery,
+          });
+        }
+      }
+      prev.scores.set(n.id, { score: n.proficiency.score, mastered: isMasteredNow });
+    }
+  }, [gamificationLevel, graph.id, graph.nodes, nodeMetrics]);
 
   const nodeById = useMemo<Map<string, KnowledgeNode>>(() => {
     const map = new Map<string, KnowledgeNode>();
@@ -352,12 +508,17 @@ export function KnowledgeCloud({
       const debugNodes = graphData.nodes.map((node) => {
         const liveNode = nodeById.get(node.id) ?? node;
         const liveMetrics = nodeMetrics.get(node.id) ?? node.metrics;
+        const fogVis: FogVisibility =
+          fogVisibilityByNodeId?.[liveNode.id] ??
+          (liveNode.status === 'VISITED' ? 'illuminated' : 'visible');
         categories[liveMetrics.visualCategory] += 1;
         return {
           id: liveNode.id,
           label: liveNode.label,
           status: liveNode.status,
           visualCategory: liveMetrics.visualCategory,
+          fogVisibility: fogVis,
+          isEntryRoot: entryRootIds.has(liveNode.id),
           score: liveNode.proficiency.score,
           retentionProbability: liveMetrics.retentionProbability,
           needsReview: liveMetrics.needsReview,
@@ -368,12 +529,20 @@ export function KnowledgeCloud({
         };
       });
 
+      const foggedCount = fogActive
+        ? debugNodes.filter((n) => n.fogVisibility === 'fogged').length
+        : 0;
+
       window.__EPISTEMIC_DEBUG__ = {
         graphId: graph.id,
         theme,
         nodeCount: graphData.nodes.length,
         edgeCount: graphData.links.length,
         selectedNodeId,
+        fogOfWarEnabled: fogActive,
+        foggedCount,
+        entryRootIds: Array.from(entryRootIds),
+        prerequisiteEdgeCount: graphData.links.filter((l) => l.relation === 'prerequisite').length,
         categories,
         nodes: debugNodes,
         selectNodeById: onSelectNode,
@@ -383,7 +552,18 @@ export function KnowledgeCloud({
     syncDebug();
     const timer = window.setTimeout(syncDebug, 600);
     return () => window.clearTimeout(timer);
-  }, [graph.id, graphData, nodeById, nodeMetrics, onSelectNode, selectedNodeId, theme]);
+  }, [
+    entryRootIds,
+    fogActive,
+    fogVisibilityByNodeId,
+    graph.id,
+    graphData,
+    nodeById,
+    nodeMetrics,
+    onSelectNode,
+    selectedNodeId,
+    theme,
+  ]);
 
   const drawNode = useCallback(
     (node: ForceCloudNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
@@ -394,13 +574,52 @@ export function KnowledgeCloud({
       const category = liveMetrics.visualCategory;
       const isSelected = liveNode.id === selectedNodeId;
       const isHovered = liveNode.id === hoveredIdRef.current;
+      const fogVis: FogVisibility =
+        fogVisibilityByNodeId?.[liveNode.id] ??
+        (liveNode.status === 'VISITED' ? 'illuminated' : 'visible');
+      const isFogged = fogActive && fogVis === 'fogged';
+      const isEntryRoot = liveNode.status === 'UNVISITED' && entryRootIds.has(liveNode.id);
 
       const baseRadius =
         liveNode.status === 'VISITED'
           ? 7.5 + liveNode.proficiency.score * 4.5
           : category === 'UNVISITED_SCAFFOLD'
             ? 8
-            : 6.5;
+            : isEntryRoot
+              ? 7.8
+              : 6.5;
+
+      // 0. Live Mastery Ripple pulse (allocation-free)
+      const ripples = ripplesRef.current;
+      if (ripples.length > 0) {
+        const now = performance.now();
+        for (let i = 0; i < ripples.length; i += 1) {
+          const r = ripples[i]!;
+          if (r.nodeId !== liveNode.id) continue;
+          const elapsed = now - r.startedAt;
+          if (elapsed < 0 || elapsed >= r.durationMs) continue;
+          const t = elapsed / r.durationMs;
+          const eased = 1 - Math.pow(1 - t, 3);
+          const ringRadius = baseRadius + 4 + eased * (r.isMasteryUnlock ? 34 : 22);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, (1 - t) * 0.78);
+          ctx.beginPath();
+          ctx.arc(x, y, ringRadius, 0, Math.PI * 2, false);
+          ctx.lineWidth = (r.isMasteryUnlock ? 2.8 : 2) / Math.max(globalScale, 0.55);
+          ctx.strokeStyle = r.isMasteryUnlock ? palette.rippleMastery : palette.rippleProgress;
+          ctx.stroke();
+          if (r.isMasteryUnlock && t > 0.14) {
+            const t2 = Math.min(1, (t - 0.14) / 0.86);
+            const eased2 = 1 - Math.pow(1 - t2, 3);
+            ctx.globalAlpha = Math.max(0, (1 - t2) * 0.45);
+            ctx.beginPath();
+            ctx.arc(x, y, baseRadius + 4 + eased2 * 24, 0, Math.PI * 2, false);
+            ctx.lineWidth = 1.6 / Math.max(globalScale, 0.55);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
 
       // 1. Selected / hovered focus halo
       if (isSelected || isHovered) {
@@ -410,7 +629,45 @@ export function KnowledgeCloud({
         ctx.fill();
       }
 
-      // 2. Decayed retention amber halo (REVIEW due)
+      // 2. Fogged uncharted node rendering (mysterious veil; reveals label on hover/select)
+      if (isFogged) {
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 6, 0, Math.PI * 2, false);
+        ctx.fillStyle = palette.fogHalo;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius, 0, Math.PI * 2, false);
+        ctx.fillStyle = palette.fogFill;
+        ctx.fill();
+
+        ctx.setLineDash(DASH_FOG);
+        ctx.lineWidth = 1.3;
+        ctx.strokeStyle = palette.fogStroke;
+        ctx.stroke();
+        ctx.setLineDash(DASH_NONE);
+
+        const fontSize = Math.max(9.5, Math.min(12.5, 11.5 / Math.sqrt(Math.max(globalScale, 0.45))));
+        ctx.font = `${isSelected || isHovered ? '600' : '500'} ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+        const label = isSelected || isHovered ? liveNode.label : '???';
+        const textWidth = ctx.measureText(label).width;
+        const padX = 4.5;
+        const padY = 2;
+        const boxW = textWidth + padX * 2;
+        const boxH = fontSize + padY * 2;
+        const labelY = y + baseRadius + 5.5;
+
+        ctx.fillStyle = isSelected || isHovered ? palette.labelBg : palette.fogLabelBg;
+        ctx.fillRect(x - boxW / 2, labelY, boxW, boxH);
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = isSelected || isHovered ? palette.labelMutedText : palette.fogLabelText;
+        ctx.fillText(label, x, labelY + padY);
+        return;
+      }
+
+      // 3. Decayed retention amber halo (REVIEW due)
       if (category === 'VISITED_REVIEW_DUE') {
         ctx.beginPath();
         ctx.arc(x, y, baseRadius + 5.2, 0, Math.PI * 2, false);
@@ -424,7 +681,18 @@ export function KnowledgeCloud({
         ctx.stroke();
       }
 
-      // 3. Node core & visual state encoding
+      // 4. Foundational Prerequisite Entry-Point ring (helps new learners know where to begin)
+      if (isEntryRoot) {
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + 4, 0, Math.PI * 2, false);
+        ctx.setLineDash(DASH_ENTRY_ROOT);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = palette.entryRootRing;
+        ctx.stroke();
+        ctx.setLineDash(DASH_NONE);
+      }
+
+      // 5. Node core & visual state encoding
       if (liveNode.status === 'VISITED') {
         // Core fill
         ctx.beginPath();
@@ -457,6 +725,24 @@ export function KnowledgeCloud({
               ? palette.masteredRing
               : palette.learningRing;
         ctx.stroke();
+
+        // Charted Domain miniature crest accent on mastered nodes in a 100%-charted domain
+        if (
+          gamificationLevel !== 'off' &&
+          category === 'VISITED_MASTERED' &&
+          liveNode.domain &&
+          chartedDomainSet.has(liveNode.domain.trim())
+        ) {
+          const crestX = x + (baseRadius + 1.4) * 0.72;
+          const crestY = y - (baseRadius + 1.4) * 0.72;
+          ctx.beginPath();
+          ctx.arc(crestX, crestY, 2.7, 0, Math.PI * 2, false);
+          ctx.fillStyle = palette.chartedCrestFill;
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = palette.chartedCrestStroke;
+          ctx.stroke();
+        }
       } else {
         // UNVISITED ghost node: translucent fill + dashed border
         ctx.beginPath();
@@ -471,9 +757,27 @@ export function KnowledgeCloud({
           category === 'UNVISITED_SCAFFOLD' ? palette.scaffoldStroke : palette.frontierStroke;
         ctx.stroke();
         ctx.setLineDash(DASH_NONE);
+
+        // Compact "START" micro-pill above foundational entry roots on fresh/early spaces
+        if (isEntryRoot && visitedCount < 2) {
+          const tagFont = Math.max(7, Math.min(9.5, 8.5 / Math.sqrt(Math.max(globalScale, 0.5))));
+          ctx.font = `700 ${tagFont}px ui-sans-serif, system-ui, sans-serif`;
+          const tagText = 'START';
+          const tagW = ctx.measureText(tagText).width + 7;
+          const tagH = tagFont + 3.5;
+          const tagY = y - baseRadius - 6 - tagH;
+          ctx.fillStyle = palette.entryRootBadgeBg;
+          ctx.beginPath();
+          ctx.roundRect(x - tagW / 2, tagY, tagW, tagH, 3);
+          ctx.fill();
+          ctx.fillStyle = palette.entryRootBadgeText;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tagText, x, tagY + tagH / 2);
+        }
       }
 
-      // 4. Label pill below node
+      // 6. Label pill below node
       const fontSize = Math.max(10, Math.min(13, 12 / Math.sqrt(Math.max(globalScale, 0.45))));
       ctx.font = `${isSelected ? '600' : '500'} ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
       const label = liveNode.label;
@@ -492,7 +796,57 @@ export function KnowledgeCloud({
       ctx.fillStyle = liveNode.status === 'VISITED' ? palette.labelText : palette.labelMutedText;
       ctx.fillText(label, x, labelY + padY);
     },
-    [nodeById, nodeMetrics, palette, selectedNodeId],
+    [
+      chartedDomainSet,
+      entryRootIds,
+      fogActive,
+      fogVisibilityByNodeId,
+      gamificationLevel,
+      nodeById,
+      nodeMetrics,
+      palette,
+      selectedNodeId,
+      visitedCount,
+    ],
+  );
+
+  const pruneExpiredRipples = useCallback(() => {
+    const ripples = ripplesRef.current;
+    if (ripples.length === 0) return;
+    const now = performance.now();
+    let writeIdx = 0;
+    for (let i = 0; i < ripples.length; i += 1) {
+      const r = ripples[i]!;
+      if (now - r.startedAt < r.durationMs) {
+        ripples[writeIdx] = r;
+        writeIdx += 1;
+      }
+    }
+    ripples.length = writeIdx;
+  }, []);
+
+  const isLinkBothFogged = useCallback(
+    (link: ForceCloudLink): boolean => {
+      if (!fogActive || !fogVisibilityByNodeId) return false;
+      const rawSrc = link.source as unknown;
+      const rawTgt = link.target as unknown;
+      const srcId =
+        typeof rawSrc === 'string'
+          ? rawSrc
+          : typeof rawSrc === 'object' && rawSrc !== null && 'id' in rawSrc
+            ? String((rawSrc as { id: unknown }).id)
+            : '';
+      const tgtId =
+        typeof rawTgt === 'string'
+          ? rawTgt
+          : typeof rawTgt === 'object' && rawTgt !== null && 'id' in rawTgt
+            ? String((rawTgt as { id: unknown }).id)
+            : '';
+      return (
+        fogVisibilityByNodeId[srcId] === 'fogged' && fogVisibilityByNodeId[tgtId] === 'fogged'
+      );
+    },
+    [fogActive, fogVisibilityByNodeId],
   );
 
   const drawSemanticBackdrop = useCallback(
@@ -575,14 +929,29 @@ export function KnowledgeCloud({
         cooldownTicks={120}
         warmupTicks={35}
         onRenderFramePre={drawSemanticBackdrop}
+        onRenderFramePost={pruneExpiredRipples}
         nodeCanvasObject={drawNode}
         nodePointerAreaPaint={paintPointerArea}
-        linkColor={(link: ForceCloudLink) =>
-          link.relation === 'analogous' ? palette.linkAnalogous : palette.linkDefault
+        linkColor={(link: ForceCloudLink) => {
+          if (isLinkBothFogged(link)) return palette.linkFogged;
+          if (link.relation === 'prerequisite') return palette.linkPrerequisite;
+          if (link.relation === 'analogous') return palette.linkAnalogous;
+          return palette.linkDefault;
+        }}
+        linkWidth={(link: ForceCloudLink) =>
+          link.relation === 'prerequisite'
+            ? 1.35 + (link.weight ?? 0.5) * 1.4
+            : 1 + (link.weight ?? 0.5) * 1.3
         }
-        linkWidth={(link: ForceCloudLink) => 1 + (link.weight ?? 0.5) * 1.4}
         linkLineDash={(link: ForceCloudLink) =>
           link.relation === 'analogous' ? LINK_DASH_ANALOGOUS : null
+        }
+        linkDirectionalArrowLength={(link: ForceCloudLink) =>
+          link.relation === 'prerequisite' ? (isLinkBothFogged(link) ? 5 : 9.5) : 0
+        }
+        linkDirectionalArrowRelPos={0.5}
+        linkDirectionalArrowColor={(link: ForceCloudLink) =>
+          isLinkBothFogged(link) ? palette.linkFogged : palette.linkPrerequisiteArrow
         }
         onNodeClick={(node: ForceCloudNode) => {
           onSelectNode(node.id);
@@ -611,6 +980,25 @@ export function KnowledgeCloud({
           }
         }}
       />
+
+      {/* Charted Domain Crests Strip (top-left below ExploreTopicBar, shown only when >= 1 domain is 100% mastered) */}
+      {gamificationLevel !== 'off' && chartedDomains.length > 0 && (
+        <div
+          aria-label="Charted domain crests"
+          className="pointer-events-auto absolute top-[68px] left-3 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-1.5 sm:top-[72px] sm:left-4 sm:max-w-md"
+        >
+          {chartedDomains.map((d) => (
+            <span
+              key={d.domain}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-300/90 bg-amber-50/92 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 shadow-xs backdrop-blur-md dark:border-amber-500/40 dark:bg-amber-950/75 dark:text-amber-200"
+              title={`All ${d.totalCount} concepts in ${d.domain} mastered`}
+            >
+              <Award className="h-3 w-3 text-amber-500 dark:text-amber-400" />
+              <span>Charted: {d.domain}</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Floating Legend — Always visible on sm+, collapsible toggle on mobile phones */}
       <div className="pointer-events-auto absolute bottom-3 left-3 z-10 sm:hidden">
@@ -644,8 +1032,22 @@ export function KnowledgeCloud({
               </div>
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-dashed border-slate-500 bg-slate-400/15 dark:border-slate-400" />
-                <span>Frontier</span>
+                <span>{fogActive ? 'Uncharted Mist' : 'Frontier'}</span>
               </div>
+              {hasPrerequisiteEdges && (
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                    →
+                  </span>
+                  <span>Prerequisite</span>
+                </div>
+              )}
+              {entryRootIds.size > 0 && visitedCount < 2 && (
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-dashed border-teal-600 bg-teal-500/20 dark:border-teal-400" />
+                  <span>Start Here Root</span>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -661,7 +1063,7 @@ export function KnowledgeCloud({
         )}
       </div>
 
-      <div className="pointer-events-auto absolute bottom-4 left-4 hidden flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs text-slate-700 shadow-sm backdrop-blur-md sm:flex dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-200">
+      <div className="pointer-events-auto absolute bottom-4 left-4 hidden max-w-[calc(100%-4.75rem)] flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs text-slate-700 shadow-sm backdrop-blur-md sm:flex dark:border-slate-800/90 dark:bg-slate-900/85 dark:text-slate-200">
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-indigo-600 ring-2 ring-emerald-500 dark:bg-indigo-500 dark:ring-emerald-400" />
           Mastered
@@ -676,12 +1078,53 @@ export function KnowledgeCloud({
         </span>
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full border border-dashed border-slate-500 bg-slate-400/15 dark:border-slate-400" />
-          Frontier
+          {fogActive ? 'Uncharted Mist' : 'Frontier'}
         </span>
+        {hasPrerequisiteEdges && (
+          <span className="flex items-center gap-1">
+            <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">
+              →
+            </span>
+            Prerequisite
+          </span>
+        )}
+        {entryRootIds.size > 0 && visitedCount < 2 && (
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full border border-dashed border-teal-600 bg-teal-500/20 dark:border-teal-400" />
+            Start Here
+          </span>
+        )}
       </div>
 
-      {/* Floating Zoom Controls */}
-      <div className="pointer-events-auto absolute right-3 bottom-3 flex flex-col gap-1.5 sm:right-4 sm:bottom-4">
+      {/* Floating Canvas Controls (Fog-of-War + Zoom) */}
+      <div className="pointer-events-auto absolute right-3 bottom-3 flex flex-col items-end gap-1.5 sm:right-4 sm:bottom-4">
+        {onToggleFogOfWar && gamificationLevel !== 'off' && (
+          <button
+            type="button"
+            onClick={() => onToggleFogOfWar(!fogOfWarEnabled)}
+            aria-pressed={fogOfWarEnabled}
+            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-sm backdrop-blur-md transition ${
+              fogOfWarEnabled
+                ? 'border-indigo-400 bg-indigo-600 text-white hover:bg-indigo-700 dark:border-indigo-400 dark:bg-indigo-500 dark:hover:bg-indigo-400'
+                : 'border-slate-200 bg-white/92 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800'
+            }`}
+            aria-label={fogOfWarEnabled ? 'Disable Fog of War exploration mode' : 'Enable Fog of War exploration mode'}
+            title={
+              fogOfWarEnabled
+                ? 'Fog of War ON — uncharted distant nodes are veiled until you reach nearby concepts'
+                : 'Fog of War OFF — click to veil uncharted frontier nodes in exploration mist'
+            }
+          >
+            {fogOfWarEnabled ? <CloudFog className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+            <span className="hidden sm:inline">
+              {fogOfWarEnabled
+                ? potentialFoggedCount > 0
+                  ? `Fog ON · ${potentialFoggedCount} veiled`
+                  : 'Fog ON'
+                : 'Fog of War'}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={handleZoomIn}

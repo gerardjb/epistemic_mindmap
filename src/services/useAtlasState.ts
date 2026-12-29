@@ -16,6 +16,7 @@ import {
   computeGamificationSummary,
   computeGraphMetrics,
   computeLinkDistancePx,
+  computePrerequisiteEntryRoots,
   computeRadialTargetRadiusPx,
   enforceTranscriptMasteryFloor,
   isMastered,
@@ -90,6 +91,7 @@ export {
   RADIAL_SCAFFOLD_BOUNDARY_PX,
   computeEffectiveLinkDistancePx,
   computeLinkDistancePx,
+  computePrerequisiteEntryRoots,
   computeRadialTargetRadiusPx,
 };
 

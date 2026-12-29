@@ -48,6 +48,9 @@ type ConstellationPalette = {
   edgePrerequisite: string;
   edgeRelated: string;
   edgeSemantic: string;
+  chartedCrestHalo: string;
+  chartedCrestFill: string;
+  chartedCrestText: string;
 };
 
 const LIGHT_PALETTE: ConstellationPalette = {
@@ -69,6 +72,9 @@ const LIGHT_PALETTE: ConstellationPalette = {
   edgePrerequisite: 'rgba(79, 70, 229, 0.78)',
   edgeRelated: 'rgba(100, 116, 139, 0.58)',
   edgeSemantic: 'rgba(14, 165, 233, 0.55)',
+  chartedCrestHalo: 'rgba(245, 158, 11, 0.28)',
+  chartedCrestFill: '#f59e0b',
+  chartedCrestText: '#ffffff',
 };
 
 const DARK_PALETTE: ConstellationPalette = {
@@ -90,6 +96,9 @@ const DARK_PALETTE: ConstellationPalette = {
   edgePrerequisite: 'rgba(129, 140, 248, 0.82)',
   edgeRelated: 'rgba(148, 163, 184, 0.55)',
   edgeSemantic: 'rgba(56, 189, 248, 0.55)',
+  chartedCrestHalo: 'rgba(251, 191, 36, 0.30)',
+  chartedCrestFill: '#fbbf24',
+  chartedCrestText: '#020617',
 };
 
 const AUDIENCE_BADGE: Record<AudienceLevel, string> = {
@@ -267,10 +276,16 @@ export function SpaceConstellation({
       const isHovered = node.id === hoveredIdRef.current;
 
       // 1. Amber halo if any node inside this space has decayed FSRS retention
+      const isFullyCharted = node.totalNodes > 0 && node.masteredCount >= node.totalNodes;
       if (node.reviewDueCount > 0) {
         ctx.beginPath();
         ctx.arc(x, y, r + 9, 0, Math.PI * 2);
         ctx.fillStyle = palette.reviewHalo;
+        ctx.fill();
+      } else if (isFullyCharted) {
+        ctx.beginPath();
+        ctx.arc(x, y, r + 8.5, 0, Math.PI * 2);
+        ctx.fillStyle = palette.chartedCrestHalo;
         ctx.fill();
       }
 
@@ -331,6 +346,21 @@ export function SpaceConstellation({
       const centerText =
         node.visitedCount === 0 ? 'NEW' : `${node.masteredCount}/${node.totalNodes}`;
       ctx.fillText(centerText, x, y);
+
+      // 5b. Charted Space golden crest badge at 12 o'clock when 100% mastered
+      if (isFullyCharted) {
+        const crestR = 6.2;
+        const crestY = y - r - 3;
+        ctx.beginPath();
+        ctx.arc(x, crestY, crestR, 0, Math.PI * 2);
+        ctx.fillStyle = palette.chartedCrestFill;
+        ctx.fill();
+        ctx.font = '700 8px ui-sans-serif, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = palette.chartedCrestText;
+        ctx.fillText('★', x, crestY + 0.3);
+      }
 
       // 6. Title label pill below orb
       const labelFontSize = Math.max(9.5, 11.5 / Math.sqrt(Math.max(0.55, globalScale)));
