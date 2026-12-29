@@ -1,7 +1,7 @@
 import type { ProviderId } from '../schema';
 import type { EmbedderStatus } from './useAtlasState';
 
-export const APP_VERSION = '0.4.0' as const;
+export const APP_VERSION = '0.5.0' as const;
 
 export type DiagnosticSnapshotInput = {
   activeProvider: ProviderId;

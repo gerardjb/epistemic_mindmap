@@ -48,15 +48,19 @@ export function RigorControlBadge({
         aria-haspopup="menu"
         aria-label={`Space rigor level: ${meta.shortLabel} ${meta.label} (${adaptiveRigor ? 'Adaptive' : 'Locked'})`}
         title={`Space rigor: ${meta.shortLabel} · ${meta.label} (${adaptiveRigor ? 'Adaptive' : 'Locked'}). Independent of profile tone.`}
-        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 sm:py-0.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/50 dark:hover:text-indigo-300"
+        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition sm:py-0.5 ${
+          isOpen
+            ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-400/70 dark:bg-indigo-500/20 dark:text-indigo-200'
+            : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-indigo-500/50 dark:hover:text-indigo-300'
+        }`}
       >
-        <Gauge className="h-3 w-3 shrink-0 text-indigo-500" />
+        <Gauge className="h-3 w-3 shrink-0 text-indigo-500 dark:text-indigo-400" />
         <span className="font-mono font-semibold">{meta.shortLabel}</span>
-        <span className="hidden lg:inline">{meta.label}</span>
+        <span className="hidden 2xl:inline">{meta.label}</span>
         {adaptiveRigor ? (
-          <Sparkles className="h-2.5 w-2.5 text-emerald-500" />
+          <Sparkles className="h-2.5 w-2.5 shrink-0 text-emerald-500 dark:text-emerald-400" />
         ) : (
-          <Lock className="h-2.5 w-2.5 text-amber-500" />
+          <Lock className="h-2.5 w-2.5 shrink-0 text-amber-500 dark:text-amber-400" />
         )}
       </button>
 
@@ -78,7 +82,7 @@ export function RigorControlBadge({
             <button
               type="button"
               onClick={() => void onChangeRigor({ adaptiveRigor: !adaptiveRigor })}
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
                 adaptiveRigor
                   ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
                   : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
