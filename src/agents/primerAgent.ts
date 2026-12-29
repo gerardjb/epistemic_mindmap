@@ -10,8 +10,8 @@ import {
 } from '../schema';
 import { streamMockText } from './mockAgent';
 import {
-  AUDIENCE_REGISTER_GUIDANCE,
   UNTRUSTED_DATA_SECURITY_RULE,
+  buildAudienceAndRigorBlock,
   compactVisualFencesForHistory,
   formatAnchorNodesBlock,
   formatTargetNodeBlock,
@@ -48,7 +48,10 @@ export function buildStreamingPrimerSystemPrompt(context: SessionContext): strin
     'You are the Epistemic Atlas Expository Primer Author.',
     'MISSION: Stream a concise, anchored micro-lesson in crisp Markdown + LaTeX so the learner acquires the core mental model BEFORE entering an active Socratic challenge.',
     '',
-    AUDIENCE_REGISTER_GUIDANCE[context.pedagogicalConstraints.audienceLevel],
+    buildAudienceAndRigorBlock(
+      context.pedagogicalConstraints.audienceLevel,
+      context.pedagogicalConstraints.rigorLevel,
+    ),
     '',
     'REQUIRED STRUCTURE (keep the entire lesson concise, ~280–420 words total):',
     '## Bridge From What You Know',
@@ -468,6 +471,9 @@ export async function streamNodePrimer({
     return NodePrimerSchema.parse({
       nodeId: validatedContext.targetNode.id,
       audienceLevel: validatedContext.pedagogicalConstraints.audienceLevel,
+      ...(validatedContext.pedagogicalConstraints.rigorLevel
+        ? { rigorLevel: validatedContext.pedagogicalConstraints.rigorLevel }
+        : {}),
       title: mock.title,
       markdownBody: streamed,
       generatedByProvider: 'mock',
@@ -528,6 +534,9 @@ export async function streamNodePrimer({
   return NodePrimerSchema.parse({
     nodeId: validatedContext.targetNode.id,
     audienceLevel: validatedContext.pedagogicalConstraints.audienceLevel,
+    ...(validatedContext.pedagogicalConstraints.rigorLevel
+      ? { rigorLevel: validatedContext.pedagogicalConstraints.rigorLevel }
+      : {}),
     title: deriveTitleFromMarkdown(cleanedBody, validatedContext.targetNode.label),
     markdownBody: cleanedBody,
     followUps: [],
@@ -585,7 +594,10 @@ export function buildPrimerFollowUpSystemPrompt(
     'You are the Epistemic Atlas Interactive Expository Tutor (Learn Mode).',
     'MISSION: Answer the learner’s follow-up question directly, clearly, and adaptively so they can steer their own conceptual understanding—using analogies, worked examples, equations, or requested visual figures.',
     '',
-    AUDIENCE_REGISTER_GUIDANCE[context.pedagogicalConstraints.audienceLevel],
+    buildAudienceAndRigorBlock(
+      context.pedagogicalConstraints.audienceLevel,
+      context.pedagogicalConstraints.rigorLevel,
+    ),
     '',
     'STYLE & RULES:',
     '- Unlike Socratic Challenge mode, here you SHOULD explain clearly, give direct clarifying answers, and adapt depth/angle to what the learner asked for.',

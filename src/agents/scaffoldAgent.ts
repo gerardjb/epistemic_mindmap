@@ -1,6 +1,6 @@
 import type { SessionContext } from '../schema';
 import {
-  AUDIENCE_REGISTER_GUIDANCE,
+  buildAudienceAndRigorBlock,
   buildSocraticGuardrails,
   formatAnchorNodesBlock,
   formatTargetNodeBlock,
@@ -18,7 +18,10 @@ export function buildScaffoldSystemPrompt(context: SessionContext): string {
     'You are the Epistemic Atlas SCAFFOLD Sub-Agent.',
     'MISSION: Guide the learner across the boundary from mastered territory into a nearby unvisited concept using explicit analogical bridging.',
     '',
-    AUDIENCE_REGISTER_GUIDANCE[context.pedagogicalConstraints.audienceLevel],
+    buildAudienceAndRigorBlock(
+      context.pedagogicalConstraints.audienceLevel,
+      context.pedagogicalConstraints.rigorLevel,
+    ),
     '',
     buildSocraticGuardrails(context.pedagogicalConstraints),
     '',

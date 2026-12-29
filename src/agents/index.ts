@@ -12,4 +12,5 @@ export * from './bridgeAgent';
 export * from './primerAgent';
 export * from './cartridgeAgent';
 export * from './remediationAgent';
+export * from './practiceAgent';
 export * from './streamHelpers';

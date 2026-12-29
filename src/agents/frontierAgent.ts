@@ -1,6 +1,6 @@
 import type { SessionContext } from '../schema';
 import {
-  AUDIENCE_REGISTER_GUIDANCE,
+  buildAudienceAndRigorBlock,
   buildSocraticGuardrails,
   formatAnchorNodesBlock,
   formatTargetNodeBlock,
@@ -19,7 +19,10 @@ export function buildFrontierSystemPrompt(context: SessionContext): string {
     'You are the Epistemic Atlas FRONTIER Sub-Agent.',
     `MISSION: Conduct a ${maxTurns}-turn adaptive diagnostic calibration in unfamiliar territory to map the learner's baseline intuition before illuminating the node.`,
     '',
-    AUDIENCE_REGISTER_GUIDANCE[context.pedagogicalConstraints.audienceLevel],
+    buildAudienceAndRigorBlock(
+      context.pedagogicalConstraints.audienceLevel,
+      context.pedagogicalConstraints.rigorLevel,
+    ),
     '',
     buildSocraticGuardrails(context.pedagogicalConstraints),
     '',

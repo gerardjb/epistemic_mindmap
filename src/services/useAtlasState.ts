@@ -4,6 +4,7 @@ import rawStarterSeeds from '../data/starter-seeds.json';
 import {
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
+  RIGOR_TIER_META,
   addBridgePathToGraph,
   addCandidateNodesToGraph,
   addFreeformTopicToGraph,
@@ -17,10 +18,13 @@ import {
   computeLinkDistancePx,
   computeRadialTargetRadiusPx,
   enforceTranscriptMasteryFloor,
+  evaluateAdaptiveRigorShift,
+  isAdaptiveRigorEnabled,
   isMastered,
   mergeNodeEmbeddingsIntoGraph,
   needsReview,
   removeNodeFromGraph,
+  resolveSpaceRigor,
   selectCrossSpaceAnchors,
   type AddBridgePathResult,
   type AddFreeformTopicResult,
@@ -29,6 +33,8 @@ import {
   type ConstellationSpaceEdge,
   type ConstellationSpaceNode,
   type NodeVisualCategory,
+  type RigorShiftDecision,
+  type RigorTierMeta,
   type SpaceConstellationData,
   type TopicGraphFitAssessment,
 } from '../engine';
@@ -42,11 +48,14 @@ import {
   type AudienceLevel,
   type CandidateNode,
   type CartographerDiff,
+  type ChallengeFormat,
   type ChatMessage,
   type KnowledgeGraph,
   type KnowledgeNode,
+  type PracticeAttemptSummary,
   type ProfileMetadata,
   type ProviderId,
+  type RigorLevel,
   type SessionContext,
   type SessionMode,
   type SessionRecord,
@@ -77,12 +86,15 @@ export type {
   ConstellationSpaceNode,
   EmbedderStatus,
   NodeVisualCategory,
+  RigorShiftDecision,
+  RigorTierMeta,
   SpaceConstellationData,
   TopicGraphFitAssessment,
 };
 export {
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
+  RIGOR_TIER_META,
   computeEffectiveLinkDistancePx,
   computeLinkDistancePx,
   computeRadialTargetRadiusPx,
@@ -130,6 +142,7 @@ export type SessionEvaluationOutcome = {
   beforeNode: KnowledgeNode;
   afterNode: KnowledgeNode;
   updatedGraph: KnowledgeGraph;
+  rigorShift?: RigorShiftDecision;
 };
 
 export type UseAtlasStateOptions = {
@@ -210,6 +223,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   const [isSpawningBridge, setIsSpawningBridge] = useState<boolean>(false);
   const [isGeneratingCartridge, setIsGeneratingCartridge] = useState<boolean>(false);
   const [selectedNodeSessions, setSelectedNodeSessions] = useState<SessionRecord[]>([]);
+  const [lastRigorShift, setLastRigorShift] = useState<RigorShiftDecision | null>(null);
   const [statusNotice, setStatusNotice] = useState<AtlasStatusNotice | null>(null);
   const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus>(() => ({
     state: embedder.isSupported ? 'idle' : 'unavailable',
@@ -276,6 +290,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
 
   useEffect(() => {
     setIsPrimerOpen(false);
+    setLastRigorShift(null);
   }, [activeGraphId, activeProfileId]);
 
   const activeProfile = useMemo<ProfileMetadata>(() => {
@@ -290,6 +305,12 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     activeGraphRef.current = resolved;
     return resolved;
   }, [graphs, activeGraphId]);
+
+  const activeSpaceRigor = useMemo<RigorLevel>(() => resolveSpaceRigor(activeGraph), [activeGraph]);
+  const activeSpaceAdaptiveRigor = useMemo<boolean>(
+    () => isAdaptiveRigorEnabled(activeGraph),
+    [activeGraph],
+  );
 
   // Lazily recompute any missing 384-dim embeddings off-main-thread via the Web Worker
   // and cache them into IndexedDB (cartridge .json exports remain stripped by default).
@@ -564,6 +585,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       sessionMode: selectedMetrics.recommendedMode,
       pedagogicalConstraints: {
         audienceLevel: activeProfile.audienceLevel,
+        rigorLevel: activeSpaceRigor,
         socraticStrict: activeProfile.socraticStrict,
         maxTurnsBeforeDiagnostic: 4,
       },
@@ -574,6 +596,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     activeProfile.crossSpaceAnchorsEnabled,
     activeProfile.socraticStrict,
     activeSpaceLinks,
+    activeSpaceRigor,
     graphs,
     selectedMetrics,
     selectedNode,
@@ -1032,11 +1055,42 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     });
   }, [store]);
 
+  const updateActiveGraphRigor = useCallback(
+    async (updates: { rigorLevel?: RigorLevel; adaptiveRigor?: boolean }): Promise<KnowledgeGraph> => {
+      const targetProfileId = activeProfileRef.current.profileId;
+      const current = activeGraphRef.current;
+      const rigorChanged =
+        updates.rigorLevel !== undefined && updates.rigorLevel !== current.rigorLevel;
+      const updatedGraph = GraphSchema.parse({
+        ...current,
+        ...(updates.rigorLevel !== undefined ? { rigorLevel: updates.rigorLevel } : {}),
+        ...(updates.adaptiveRigor !== undefined ? { adaptiveRigor: updates.adaptiveRigor } : {}),
+        ...(rigorChanged ? { rigorUpdatedAt: new Date().toISOString() } : {}),
+      });
+      await store.saveGraphForProfile(targetProfileId, updatedGraph);
+      if (activeProfileIdRef.current === targetProfileId) {
+        activeGraphRef.current = updatedGraph;
+        setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
+        if (rigorChanged) {
+          setLastRigorShift(null);
+        }
+      }
+      return updatedGraph;
+    },
+    [store],
+  );
+
+  const dismissRigorShift = useCallback(() => {
+    setLastRigorShift(null);
+  }, []);
+
   const applySessionEvaluation = useCallback(
     async (params: {
       diff: CartographerDiff;
       messages: readonly ChatMessage[];
       mode: SessionMode;
+      format?: ChallengeFormat;
+      practiceSummary?: PracticeAttemptSummary;
       providerId: ProviderId;
       acceptedCandidateIds?: readonly string[];
       now?: Date;
@@ -1049,18 +1103,14 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       }
 
       const now = params.now ?? new Date();
-      const safeDiff = enforceTranscriptMasteryFloor(params.diff, params.messages);
-      const updatedGraph = applyCartographerDiffToGraph(currentGraph, safeDiff, {
+      const format: ChallengeFormat = params.format ?? 'socratic';
+      const safeDiff = enforceTranscriptMasteryFloor(params.diff, params.messages, format);
+      let updatedGraph = applyCartographerDiffToGraph(currentGraph, safeDiff, {
         now,
         acceptedCandidateIds: params.acceptedCandidateIds,
+        format,
+        practiceSummary: params.practiceSummary,
       });
-
-      const afterNode = updatedGraph.nodes.find((n) => n.id === safeDiff.targetNodeId)!;
-      activeGraphRef.current = updatedGraph;
-
-      setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
-
-      await store.saveGraphForProfile(targetProfileId, updatedGraph);
 
       const sessionRecord = SessionRecordSchema.parse({
         id: `sess_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
@@ -1068,18 +1118,46 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         graphId: updatedGraph.id,
         targetNodeId: safeDiff.targetNodeId,
         mode: params.mode,
+        ...(params.format ? { format: params.format } : {}),
+        ...(params.practiceSummary ? { practiceSummary: params.practiceSummary } : {}),
         providerId: params.providerId,
         messages: [...params.messages],
         diff: safeDiff,
         completedAt: now.toISOString(),
       });
       await store.saveSessionRecord(sessionRecord);
+
+      const allProfileSessions = await store.listSessionsForProfile(targetProfileId);
+      const spaceSessions = allProfileSessions.filter((s) => s.graphId === updatedGraph.id);
+      const rigorDecision = evaluateAdaptiveRigorShift({
+        currentRigor: resolveSpaceRigor(updatedGraph),
+        adaptiveRigor: isAdaptiveRigorEnabled(updatedGraph),
+        rigorUpdatedAt: updatedGraph.rigorUpdatedAt,
+        recentSpaceSessions: spaceSessions,
+      });
+
+      if (rigorDecision.direction !== 'unchanged') {
+        updatedGraph = GraphSchema.parse({
+          ...updatedGraph,
+          rigorLevel: rigorDecision.nextRigor,
+          rigorUpdatedAt: now.toISOString(),
+        });
+        if (activeProfileIdRef.current === targetProfileId) {
+          setLastRigorShift(rigorDecision);
+        }
+      }
+
+      const afterNode = updatedGraph.nodes.find((n) => n.id === safeDiff.targetNodeId)!;
+      activeGraphRef.current = updatedGraph;
+      setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
+      await store.saveGraphForProfile(targetProfileId, updatedGraph);
       setSelectedNodeSessions((prev) => [sessionRecord, ...prev]);
 
       return {
         beforeNode,
         afterNode,
         updatedGraph,
+        ...(rigorDecision.direction !== 'unchanged' ? { rigorShift: rigorDecision } : {}),
       };
     },
     [store],
@@ -1202,6 +1280,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           anchorNode,
           targetNode,
           audienceLevel: targetAudienceLevel,
+          rigorLevel: resolveSpaceRigor(currentGraph),
           existingNodeIds: currentGraph.nodes.map((n) => n.id),
           stepCount: params.stepCount ?? 2,
           providerId: params.providerId,
@@ -1408,6 +1487,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       topic: string;
       focusContext?: string;
       audienceLevel: AudienceLevel;
+      rigorLevel?: RigorLevel;
       nodeCount?: number;
       providerId: ProviderId;
       modelId?: string;
@@ -1429,6 +1509,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           topic: params.topic,
           focusContext: params.focusContext,
           audienceLevel: params.audienceLevel,
+          ...(params.rigorLevel ? { rigorLevel: params.rigorLevel } : {}),
           nodeCount: params.nodeCount,
           providerId: params.providerId,
           modelId: params.modelId,
@@ -1757,6 +1838,11 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     spaceLinks: activeSpaceLinks,
     constellation,
     activeGraph,
+    activeSpaceRigor,
+    activeSpaceAdaptiveRigor,
+    lastRigorShift,
+    dismissRigorShift,
+    updateActiveGraphRigor,
     nodeMetrics,
     summaryStats,
     selectedNodeId,

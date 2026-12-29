@@ -3,14 +3,24 @@ import rawStarterSeeds from '../data/starter-seeds.json';
 import {
   CURRENT_SCHEMA_VERSION,
   CartographerDiffSchema,
+  ChallengeFormatSchema,
+  DrillBatchSchema,
   GraphSchema,
+  McqBatchSchema,
   SessionContextSchema,
+  SessionRecordSchema,
   StarterCatalogSchema,
   UnsupportedCartridgeVersionError,
+  defaultRigorForAudience,
   deserializeCartridge,
+  deserializeProfileBackup,
+  findPrerequisiteRoots,
   migrateGraphCartridge,
   parseVisualBlockLenient,
+  sanitizePrerequisiteEdges,
   serializeCartridge,
+  serializeProfileBackup,
+  type KnowledgeEdge,
   type KnowledgeGraph,
 } from './index';
 
@@ -375,5 +385,446 @@ describe('parseVisualBlockLenient (real-world LLM visual JSON resilience)', () =
   it('rejects cartridge JSON exceeding the 5 MB safety limit', () => {
     const oversized = `{"schemaVersion":1,"padding":"${'a'.repeat(5 * 1024 * 1024 + 64)}"}`;
     expect(() => deserializeCartridge(oversized)).toThrow(/safety limit/i);
+  });
+});
+
+describe('optional practiceFluency and per-space rigor metadata', () => {
+  it('maps all AudienceLevel values to default RigorLevel tiers deterministically', () => {
+    expect(defaultRigorForAudience('child_elementary')).toBe('foundations');
+    expect(defaultRigorForAudience('youth_middle_high')).toBe('developing');
+    expect(defaultRigorForAudience('adult_general')).toBe('proficient');
+    expect(defaultRigorForAudience('adult_expert')).toBe('advanced');
+  });
+
+  it('keeps legacy graphs valid and round-trips practiceFluency and rigor metadata cleanly', () => {
+    const legacyGraph = GraphSchema.parse({
+      schemaVersion: 1,
+      id: 'legacy_ok',
+      title: 'Legacy Graph',
+      nodes: [
+        {
+          id: 'n1',
+          label: 'Concept 1',
+          summary: 'Summary',
+          status: 'VISITED',
+          proficiency: {
+            score: 0.5,
+            stabilityDays: 4,
+            lastReviewed: '2026-12-01T12:00:00Z',
+            evidenceCount: 1,
+            hasCausalExplanation: false,
+          },
+          misconceptions: [],
+        },
+      ],
+      edges: [],
+    });
+    expect(legacyGraph.rigorLevel).toBeUndefined();
+    expect(legacyGraph.adaptiveRigor).toBeUndefined();
+    expect(legacyGraph.rigorUpdatedAt).toBeUndefined();
+    expect(legacyGraph.nodes[0]?.proficiency.practiceFluency).toBeUndefined();
+
+    const enrichedGraph: KnowledgeGraph = {
+      ...legacyGraph,
+      rigorLevel: 'advanced',
+      adaptiveRigor: true,
+      rigorUpdatedAt: '2026-12-10T10:00:00Z',
+      nodes: [
+        {
+          ...legacyGraph.nodes[0]!,
+          embedding: [0.1, 0.2, 0.3],
+          proficiency: {
+            ...legacyGraph.nodes[0]!.proficiency,
+            practiceFluency: {
+              mcqPassed: true,
+              drillPassed: false,
+              bestStreak: 3,
+              lastPracticedAt: '2026-12-10T09:30:00Z',
+            },
+          },
+        },
+      ],
+    };
+
+    const exported = serializeCartridge(enrichedGraph, { exportedAt: '2026-12-10T12:00:00Z' });
+    expect(exported).not.toContain('"embedding"');
+
+    const roundTripped = deserializeCartridge(exported);
+    expect(roundTripped.rigorLevel).toBe('advanced');
+    expect(roundTripped.adaptiveRigor).toBe(true);
+    expect(roundTripped.rigorUpdatedAt).toBe('2026-12-10T10:00:00Z');
+    expect(roundTripped.nodes[0]?.embedding).toBeUndefined();
+    expect(roundTripped.nodes[0]?.proficiency.practiceFluency).toEqual({
+      mcqPassed: true,
+      drillPassed: false,
+      bestStreak: 3,
+      lastPracticedAt: '2026-12-10T09:30:00Z',
+    });
+  });
+
+  it('round-trips rigor metadata, practiceFluency, and practice SessionRecords through profile backup while stripping embeddings', () => {
+    const graph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'backup_rigor_space',
+      title: 'Backup Rigor Space',
+      description: 'Round-trip test',
+      defaultAudienceLevel: 'adult_general',
+      rigorLevel: 'advanced',
+      adaptiveRigor: false,
+      rigorUpdatedAt: '2026-12-10T11:00:00Z',
+      nodes: [
+        {
+          id: 'n1',
+          label: 'Concept 1',
+          summary: 'Summary',
+          embedding: [0.5, 0.5, 0.7071],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.78,
+            stabilityDays: 7,
+            lastReviewed: '2026-12-10T10:30:00Z',
+            evidenceCount: 2,
+            hasCausalExplanation: false,
+            practiceFluency: {
+              mcqPassed: true,
+              drillPassed: true,
+              bestStreak: 5,
+              lastPracticedAt: '2026-12-10T10:30:00Z',
+            },
+          },
+          misconceptions: ['confused X with Y'],
+        },
+      ],
+      edges: [],
+    };
+
+    const json = serializeProfileBackup({
+      profile: {
+        profileId: 'prof_test',
+        name: 'Learner',
+        audienceLevel: 'adult_general',
+        socraticStrict: true,
+        crossSpaceAnchorsEnabled: true,
+        activeGraphId: 'backup_rigor_space',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-10T11:00:00Z',
+      },
+      graphs: [graph],
+      spaceLinks: [],
+      sessions: [
+        {
+          id: 'sess_mcq',
+          profileId: 'prof_test',
+          graphId: 'backup_rigor_space',
+          targetNodeId: 'n1',
+          mode: 'SCAFFOLD',
+          format: 'mcq',
+          providerId: 'mock',
+          messages: [],
+          diff: {
+            targetNodeId: 'n1',
+            reasoningQuality: 2,
+            demonstratedCausalReasoning: false,
+            usedMultipleChoiceOnly: true,
+            evidenceSummary: 'MCQ fluency passed',
+            misconceptionsDetected: ['confused X with Y'],
+            resolvedMisconceptions: [],
+            proposedAdjacentNodes: [],
+          },
+          practiceSummary: {
+            format: 'mcq',
+            totalItems: 5,
+            correctCount: 4,
+            bestStreak: 4,
+            fluencyPassed: true,
+            accuracy: 0.8,
+            detectedMisconceptions: ['confused X with Y'],
+            itemResults: [],
+          },
+          completedAt: '2026-12-10T10:00:00Z',
+        },
+        {
+          id: 'sess_drill',
+          profileId: 'prof_test',
+          graphId: 'backup_rigor_space',
+          targetNodeId: 'n1',
+          mode: 'SCAFFOLD',
+          format: 'drill',
+          providerId: 'mock',
+          messages: [],
+          diff: {
+            targetNodeId: 'n1',
+            reasoningQuality: 3,
+            demonstratedCausalReasoning: false,
+            usedMultipleChoiceOnly: false,
+            evidenceSummary: 'Drill fluency passed',
+            misconceptionsDetected: [],
+            resolvedMisconceptions: [],
+            proposedAdjacentNodes: [],
+          },
+          practiceSummary: {
+            format: 'drill',
+            totalItems: 5,
+            correctCount: 5,
+            bestStreak: 5,
+            fluencyPassed: true,
+            accuracy: 1,
+            detectedMisconceptions: [],
+            itemResults: [],
+          },
+          completedAt: '2026-12-10T10:30:00Z',
+        },
+      ],
+      primers: [],
+      exportedAt: '2026-12-10T12:00:00Z',
+    });
+
+    expect(json).not.toContain('"embedding"');
+    const restored = deserializeProfileBackup(json);
+    const restoredGraph = restored.graphs[0]!;
+    expect(restoredGraph.rigorLevel).toBe('advanced');
+    expect(restoredGraph.adaptiveRigor).toBe(false);
+    expect(restoredGraph.rigorUpdatedAt).toBe('2026-12-10T11:00:00Z');
+    expect(restoredGraph.nodes[0]?.embedding).toBeUndefined();
+    expect(restoredGraph.nodes[0]?.proficiency.practiceFluency).toEqual({
+      mcqPassed: true,
+      drillPassed: true,
+      bestStreak: 5,
+      lastPracticedAt: '2026-12-10T10:30:00Z',
+    });
+    expect(restored.sessions).toHaveLength(2);
+    expect(restored.sessions[0]?.format).toBe('mcq');
+    expect(restored.sessions[0]?.practiceSummary?.accuracy).toBe(0.8);
+    expect(restored.sessions[1]?.format).toBe('drill');
+    expect(restored.sessions[1]?.practiceSummary?.bestStreak).toBe(5);
+  });
+});
+
+describe('ChallengeFormatSchema and SessionRecordSchema backward compatibility', () => {
+  const baseRecord = {
+    id: 'sess_1',
+    profileId: 'prof_1',
+    graphId: 'graph_1',
+    targetNodeId: 'n1',
+    mode: 'SCAFFOLD' as const,
+    providerId: 'mock' as const,
+    messages: [],
+    diff: {
+      targetNodeId: 'n1',
+      reasoningQuality: 2 as const,
+      demonstratedCausalReasoning: false,
+      usedMultipleChoiceOnly: false,
+      evidenceSummary: 'Summary',
+      misconceptionsDetected: [],
+      resolvedMisconceptions: [],
+      proposedAdjacentNodes: [],
+    },
+    completedAt: '2026-12-10T12:00:00Z',
+  };
+
+  it('validates legacy SessionRecord without format or practiceSummary', () => {
+    const parsed = SessionRecordSchema.parse(baseRecord);
+    expect(parsed.format).toBeUndefined();
+    expect(parsed.practiceSummary).toBeUndefined();
+  });
+
+  it('validates SessionRecord with mcq and drill formats and practiceSummary', () => {
+    expect(ChallengeFormatSchema.parse('socratic')).toBe('socratic');
+    expect(ChallengeFormatSchema.parse('mcq')).toBe('mcq');
+    expect(ChallengeFormatSchema.parse('drill')).toBe('drill');
+
+    const mcqRecord = SessionRecordSchema.parse({
+      ...baseRecord,
+      format: 'mcq',
+      practiceSummary: {
+        format: 'mcq',
+        totalItems: 4,
+        correctCount: 3,
+        bestStreak: 3,
+        fluencyPassed: true,
+        accuracy: 0.75,
+        detectedMisconceptions: ['confused variance with bias'],
+        itemResults: [
+          {
+            itemId: 'q1',
+            correct: false,
+            learnerAnswer: '0',
+            impliedMisconception: 'confused variance with bias',
+          },
+        ],
+      },
+    });
+    expect(mcqRecord.format).toBe('mcq');
+    expect(mcqRecord.practiceSummary?.fluencyPassed).toBe(true);
+
+    const drillRecord = SessionRecordSchema.parse({
+      ...baseRecord,
+      format: 'drill',
+      practiceSummary: {
+        format: 'drill',
+        totalItems: 4,
+        correctCount: 4,
+        bestStreak: 4,
+        fluencyPassed: true,
+        accuracy: 1,
+        detectedMisconceptions: [],
+        itemResults: [],
+      },
+    });
+    expect(drillRecord.format).toBe('drill');
+    expect(drillRecord.practiceSummary?.accuracy).toBe(1);
+  });
+});
+
+describe('McqBatchSchema and DrillBatchSchema', () => {
+  const makeMcqItem = (idx: number, correctIndex = 0) => ({
+    id: `mcq_${idx}`,
+    prompt: `Question ${idx}?`,
+    options: [
+      { text: 'Correct choice' },
+      { text: 'Distractor A', impliedMisconception: 'misconception A' },
+      { text: 'Distractor B', impliedMisconception: 'misconception B' },
+    ],
+    correctIndex,
+    hint: 'Think about the cause.',
+    explanation: 'Because the mechanism requires it.',
+    difficulty: (idx % 3 === 0 ? 3 : idx % 2 === 0 ? 2 : 1) as 1 | 2 | 3,
+  });
+
+  const makeDrillItem = (idx: number) => ({
+    id: `drill_${idx}`,
+    prompt: `Compute 1/${idx + 1} as decimal`,
+    expectedAnswer: String(1 / (idx + 1)),
+    acceptedVariants: [`1/${idx + 1}`],
+    gradingMode: 'math_expression' as const,
+    tolerance: 0.001,
+    hint: 'Divide numerator by denominator.',
+    explanation: 'Fraction equals numerator divided by denominator.',
+    commonErrors: [
+      {
+        pattern: String(idx + 1),
+        matchType: 'numeric' as const,
+        impliedMisconception: 'inverted fraction',
+      },
+    ],
+    difficulty: 2 as const,
+  });
+
+  it('validates a 4-item MCQ batch and rejects out-of-range correctIndex or undersized batches', () => {
+    const valid = McqBatchSchema.parse({
+      targetNodeId: 'n1',
+      items: [1, 2, 3, 4].map((i) => makeMcqItem(i)),
+    });
+    expect(valid.items).toHaveLength(4);
+    expect(valid.items[0]?.options[1]?.impliedMisconception).toBe('misconception A');
+
+    expect(
+      McqBatchSchema.safeParse({
+        targetNodeId: 'n1',
+        items: [1, 2, 3].map((i) => makeMcqItem(i)),
+      }).success,
+    ).toBe(false);
+
+    expect(
+      McqBatchSchema.safeParse({
+        targetNodeId: 'n1',
+        items: [makeMcqItem(1, 3), makeMcqItem(2), makeMcqItem(3), makeMcqItem(4)],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates a 4-item Drill batch with math_expression mode, variants, and commonErrors', () => {
+    const valid = DrillBatchSchema.parse({
+      targetNodeId: 'fractions',
+      items: [1, 2, 3, 4].map((i) => makeDrillItem(i)),
+    });
+    expect(valid.items).toHaveLength(4);
+    expect(valid.items[0]?.gradingMode).toBe('math_expression');
+    expect(valid.items[0]?.commonErrors[0]?.impliedMisconception).toBe('inverted fraction');
+  });
+});
+
+describe('sanitizePrerequisiteEdges and findPrerequisiteRoots', () => {
+  const makeNode = (id: string) => ({
+    id,
+    label: id.toUpperCase(),
+    summary: `Summary for ${id}`,
+    status: 'UNVISITED' as const,
+    proficiency: {
+      score: 0,
+      stabilityDays: 0,
+      lastReviewed: null,
+      evidenceCount: 0,
+      hasCausalExplanation: false,
+    },
+    misconceptions: [],
+  });
+
+  it('keeps acyclic prerequisite DAGs untouched and finds zero-in-degree entry roots', () => {
+    const edges: KnowledgeEdge[] = [
+      { source: 'a', target: 'c', relation: 'prerequisite', weight: 0.8 },
+      { source: 'b', target: 'c', relation: 'prerequisite', weight: 0.8 },
+      { source: 'c', target: 'd', relation: 'prerequisite', weight: 0.8 },
+    ];
+    const result = sanitizePrerequisiteEdges(edges);
+    expect(result.downgradedCount).toBe(0);
+    expect(result.edges).toEqual(edges);
+
+    const graph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'dag',
+      title: 'DAG',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: ['a', 'b', 'c', 'd'].map(makeNode),
+      edges: result.edges,
+    };
+    expect(findPrerequisiteRoots(graph).map((n) => n.id)).toEqual(['a', 'b']);
+  });
+
+  it('downgrades the closing edge of a 2-cycle to related without deleting it', () => {
+    const edges: KnowledgeEdge[] = [
+      { source: 'a', target: 'b', relation: 'prerequisite', weight: 0.8 },
+      { source: 'b', target: 'a', relation: 'prerequisite', weight: 0.7 },
+    ];
+    const result = sanitizePrerequisiteEdges(edges);
+    expect(result.downgradedCount).toBe(1);
+    expect(result.edges).toHaveLength(2);
+    expect(result.edges[0]?.relation).toBe('prerequisite');
+    expect(result.edges[1]?.relation).toBe('related');
+  });
+
+  it('downgrades the closing edge of a 3-cycle and guarantees non-empty entry roots', () => {
+    const edges: KnowledgeEdge[] = [
+      { source: 'a', target: 'b', relation: 'prerequisite', weight: 0.8 },
+      { source: 'b', target: 'c', relation: 'prerequisite', weight: 0.8 },
+      { source: 'c', target: 'a', relation: 'prerequisite', weight: 0.8 },
+    ];
+    const result = sanitizePrerequisiteEdges(edges);
+    expect(result.downgradedCount).toBe(1);
+    expect(result.edges).toHaveLength(3);
+    expect(result.edges[2]?.relation).toBe('related');
+
+    const graph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'cycle3',
+      title: 'Cycle 3',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: ['a', 'b', 'c'].map(makeNode),
+      edges: result.edges,
+    };
+    expect(findPrerequisiteRoots(graph).map((n) => n.id)).toEqual(['a']);
+  });
+
+  it('leaves non-prerequisite cycles untouched', () => {
+    const edges: KnowledgeEdge[] = [
+      { source: 'a', target: 'b', relation: 'related', weight: 0.6 },
+      { source: 'b', target: 'c', relation: 'analogous', weight: 0.6 },
+      { source: 'c', target: 'a', relation: 'extends', weight: 0.6 },
+    ];
+    const result = sanitizePrerequisiteEdges(edges);
+    expect(result.downgradedCount).toBe(0);
+    expect(result.edges).toEqual(edges);
   });
 });

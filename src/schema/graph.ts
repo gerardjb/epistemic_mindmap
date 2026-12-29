@@ -12,8 +12,46 @@ export const AudienceLevelSchema = z.enum([
 ]);
 export type AudienceLevel = z.infer<typeof AudienceLevelSchema>;
 
+export const RigorLevelSchema = z.enum([
+  'foundations',
+  'developing',
+  'proficient',
+  'advanced',
+  'specialist',
+]);
+export type RigorLevel = z.infer<typeof RigorLevelSchema>;
+
+export const RIGOR_LEVELS: readonly RigorLevel[] = [
+  'foundations',
+  'developing',
+  'proficient',
+  'advanced',
+  'specialist',
+] as const;
+
+export function defaultRigorForAudience(level: AudienceLevel): RigorLevel {
+  switch (level) {
+    case 'child_elementary':
+      return 'foundations';
+    case 'youth_middle_high':
+      return 'developing';
+    case 'adult_general':
+      return 'proficient';
+    case 'adult_expert':
+      return 'advanced';
+  }
+}
+
 export const NodeStatusSchema = z.enum(['VISITED', 'UNVISITED']);
 export type NodeStatus = z.infer<typeof NodeStatusSchema>;
+
+export const PracticeFluencySchema = z.object({
+  mcqPassed: z.boolean().default(false),
+  drillPassed: z.boolean().default(false),
+  bestStreak: z.number().int().nonnegative().default(0),
+  lastPracticedAt: z.iso.datetime().nullable().default(null),
+});
+export type PracticeFluency = z.infer<typeof PracticeFluencySchema>;
 
 export const ProficiencyStateSchema = z.object({
   score: z.number().min(0).max(1),
@@ -21,6 +59,7 @@ export const ProficiencyStateSchema = z.object({
   lastReviewed: z.iso.datetime().nullable(),
   evidenceCount: z.number().int().nonnegative(),
   hasCausalExplanation: z.boolean().default(false),
+  practiceFluency: PracticeFluencySchema.optional(),
 });
 export type ProficiencyState = z.infer<typeof ProficiencyStateSchema>;
 
@@ -66,6 +105,9 @@ export const GraphSchema = z
     title: z.string().min(1),
     description: z.string().default(''),
     defaultAudienceLevel: AudienceLevelSchema.default('adult_general'),
+    rigorLevel: RigorLevelSchema.optional(),
+    adaptiveRigor: z.boolean().optional(),
+    rigorUpdatedAt: z.iso.datetime().optional(),
     nodes: z.array(KnowledgeNodeSchema).max(MAX_CARTRIDGE_NODES),
     edges: z.array(KnowledgeEdgeSchema).max(MAX_CARTRIDGE_EDGES),
     exportedAt: z.iso.datetime().optional(),
@@ -124,4 +166,82 @@ export function stripEmbeddingsForExport(graph: KnowledgeGraph): KnowledgeGraph 
     ...graph,
     nodes: graph.nodes.map(({ embedding: _omitted, ...nodeWithoutEmbedding }) => nodeWithoutEmbedding),
   };
+}
+
+export type SanitizePrerequisiteEdgesResult = {
+  edges: KnowledgeEdge[];
+  downgradedCount: number;
+};
+
+/**
+ * Pure DFS cycle sanitizer over directed `"prerequisite"` edges (`source -> target`).
+ * Preserves edge order; if a `"prerequisite"` edge would close a directed cycle
+ * (including a 2-cycle `A -> B` and `B -> A`), downgrades its `relation` to `"related"`
+ * rather than deleting the edge so graph connectivity is preserved and the prerequisite
+ * subgraph is guaranteed to be a strict DAG.
+ */
+export function sanitizePrerequisiteEdges(
+  edges: readonly KnowledgeEdge[],
+): SanitizePrerequisiteEdgesResult {
+  const prereqAdj = new Map<string, string[]>();
+  const sanitized: KnowledgeEdge[] = [];
+  let downgradedCount = 0;
+
+  const canReach = (start: string, target: string): boolean => {
+    if (start === target) return true;
+    const visited = new Set<string>([start]);
+    const stack: string[] = [start];
+    while (stack.length > 0) {
+      const curr = stack.pop()!;
+      const nexts = prereqAdj.get(curr);
+      if (!nexts) continue;
+      for (const next of nexts) {
+        if (next === target) return true;
+        if (!visited.has(next)) {
+          visited.add(next);
+          stack.push(next);
+        }
+      }
+    }
+    return false;
+  };
+
+  for (const edge of edges) {
+    if (edge.relation !== 'prerequisite') {
+      sanitized.push(edge);
+      continue;
+    }
+
+    if (edge.source === edge.target || canReach(edge.target, edge.source)) {
+      sanitized.push({
+        ...edge,
+        relation: 'related',
+      });
+      downgradedCount += 1;
+    } else {
+      sanitized.push(edge);
+      const list = prereqAdj.get(edge.source);
+      if (list) {
+        list.push(edge.target);
+      } else {
+        prereqAdj.set(edge.source, [edge.target]);
+      }
+    }
+  }
+
+  return { edges: sanitized, downgradedCount };
+}
+
+/**
+ * Returns all nodes in the graph with zero incoming `"prerequisite"` edges
+ * ("Start Here" entry roots). Guaranteed non-empty on any non-empty DAG.
+ */
+export function findPrerequisiteRoots(graph: KnowledgeGraph): KnowledgeNode[] {
+  const hasIncomingPrereq = new Set<string>();
+  for (const edge of graph.edges) {
+    if (edge.relation === 'prerequisite') {
+      hasIncomingPrereq.add(edge.target);
+    }
+  }
+  return graph.nodes.filter((node) => !hasIncomingPrereq.has(node.id));
 }

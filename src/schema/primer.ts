@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AudienceLevelSchema } from './graph';
+import { AudienceLevelSchema, RigorLevelSchema } from './graph';
 import { ProviderIdSchema } from './provider';
 import { ChatMessageSchema } from './session';
 
@@ -520,6 +520,7 @@ export function parseVisualBlockLenient(rawJson: string): VisualBlock | null {
 export const NodePrimerSchema = z.object({
   nodeId: z.string().min(1),
   audienceLevel: AudienceLevelSchema,
+  rigorLevel: RigorLevelSchema.optional(),
   title: z.string().min(1),
   markdownBody: z.string().min(1),
   followUps: z.array(ChatMessageSchema).default([]),

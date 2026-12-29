@@ -22,6 +22,7 @@ import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
+import { RigorControlBadge, RigorShiftBanner } from './components/RigorControlBadge';
 import { SpaceConstellation } from './components/SpaceConstellation';
 import { SpaceSwitcher } from './components/SpaceSwitcher';
 import { WelcomeBanner } from './components/WelcomeBanner';
@@ -70,6 +71,11 @@ export function App() {
     spaceLinks,
     constellation,
     activeGraph,
+    activeSpaceRigor,
+    activeSpaceAdaptiveRigor,
+    lastRigorShift,
+    dismissRigorShift,
+    updateActiveGraphRigor,
     nodeMetrics,
     summaryStats,
     selectedNodeId,
@@ -170,6 +176,7 @@ export function App() {
   const tutorRoute = useMemo(() => resolveTaskModel('tutor_chat'), [resolveTaskModel]);
   const primerRoute = useMemo(() => resolveTaskModel('primer_exposition'), [resolveTaskModel]);
   const evalRoute = useMemo(() => resolveTaskModel('structured_eval'), [resolveTaskModel]);
+  const practiceRoute = useMemo(() => resolveTaskModel('practice_generation'), [resolveTaskModel]);
   const curriculumRoute = useMemo(() => resolveTaskModel('curriculum_design'), [resolveTaskModel]);
   const bridgeRoute = useMemo(() => resolveTaskModel('bridge_generation'), [resolveTaskModel]);
   const fastDecisionRoute = useMemo(() => resolveTaskModel('fast_decision'), [resolveTaskModel]);
@@ -315,6 +322,13 @@ export function App() {
                 onUnlinkSpaces={unlinkSpaces}
                 onOpenNewSpace={() => openCreateSpaceModal()}
               />
+              {viewMode === 'space' && (
+                <RigorControlBadge
+                  rigorLevel={activeSpaceRigor}
+                  adaptiveRigor={activeSpaceAdaptiveRigor}
+                  onChangeRigor={updateActiveGraphRigor}
+                />
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -530,6 +544,20 @@ export function App() {
         </div>
       </header>
 
+      {viewMode === 'space' && lastRigorShift && (
+        <RigorShiftBanner
+          shift={lastRigorShift}
+          onLockCurrentRigor={() => {
+            void updateActiveGraphRigor({
+              rigorLevel: lastRigorShift.nextRigor,
+              adaptiveRigor: false,
+            });
+            dismissRigorShift();
+          }}
+          onDismiss={dismissRigorShift}
+        />
+      )}
+
       {viewMode === 'space' && activeReturnLink && activeReturnParentSummary && (
         <div
           role="navigation"
@@ -727,6 +755,8 @@ export function App() {
             fallbackModelIds={tutorRoute.fallbackModelIds}
             evalModelId={evalRoute.modelId}
             evalFallbackModelIds={evalRoute.fallbackModelIds}
+            practiceModelId={practiceRoute.modelId}
+            practiceFallbackModelIds={practiceRoute.fallbackModelIds}
             apiKey={getApiKey(activeProvider)}
             onCommitEvaluation={applySessionEvaluation}
             onAddCandidates={addProposedCandidatesToGraph}
@@ -755,6 +785,7 @@ export function App() {
           topic,
           focusContext,
           audienceLevel,
+          rigorLevel,
           alsoUpdateProfileAudience,
           nodeCount,
           signal,
@@ -763,6 +794,7 @@ export function App() {
             topic,
             focusContext,
             audienceLevel,
+            ...(rigorLevel ? { rigorLevel } : {}),
             nodeCount,
             providerId: activeProvider,
             modelId: curriculumRoute.modelId,
