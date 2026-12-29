@@ -1359,4 +1359,38 @@ describe('practiceAgent: Mock batches, raw JSON extraction, and provider guardra
     expect(supportsCustomTemperature('openai', 'gpt-6.2-terra')).toBe(false);
     expect(supportsCustomTemperature('anthropic', 'claude-sonnet-5-6')).toBe(false);
   });
+
+  it('throws MissingApiKeyError for live providers without a key and rejects out-of-range MCQ correctIndex', async () => {
+    const ctx = makeContext();
+    await expect(
+      generatePracticeBatch({
+        format: 'mcq',
+        context: ctx,
+        providerId: 'google',
+        apiKey: '',
+      }),
+    ).rejects.toThrow(MissingApiKeyError);
+
+    await expect(
+      generatePracticeBatch({
+        format: 'drill',
+        context: ctx,
+        providerId: 'openai',
+        apiKey: null,
+      }),
+    ).rejects.toThrow(MissingApiKeyError);
+
+    const invalidIndexRaw = JSON.stringify({
+      targetNodeId: 'bayes',
+      items: [1, 2, 3, 4].map((idx) => ({
+        id: `q${idx}`,
+        prompt: `Prompt ${idx}?`,
+        options: [{ text: 'A' }, { text: 'B' }, { text: 'C' }],
+        correctIndex: idx === 1 ? 9 : 0,
+        hint: 'Hint',
+        explanation: 'Explanation',
+      })),
+    });
+    expect(() => extractAndParseMcqBatch(invalidIndexRaw, 'bayes')).toThrow();
+  });
 });

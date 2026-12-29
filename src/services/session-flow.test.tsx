@@ -5,6 +5,7 @@ import { ChallengeDrawer } from '../components/ChallengeDrawer';
 import { CreateSpaceModal } from '../components/CreateSpaceModal';
 import { ExploreTopicBar, type DistalTopicNudge } from '../components/ExploreTopicBar';
 import { PrimerDrawer } from '../components/PrimerDrawer';
+import { RigorControlBadge, RigorShiftBanner } from '../components/RigorControlBadge';
 import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
 import type { AudienceLevel, RemediationSpaceSuggestion } from '../schema';
 import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
@@ -55,6 +56,24 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
     <div>
       <div data-testid="active-graph-id">{atlas.activeGraph.id}</div>
       <div data-testid="node-count">{atlas.activeGraph.nodes.length}</div>
+      <RigorControlBadge
+        rigorLevel={atlas.activeSpaceRigor}
+        adaptiveRigor={atlas.activeSpaceAdaptiveRigor}
+        onChangeRigor={atlas.updateActiveGraphRigor}
+      />
+      {atlas.lastRigorShift && (
+        <RigorShiftBanner
+          shift={atlas.lastRigorShift}
+          onLockCurrentRigor={() => {
+            void atlas.updateActiveGraphRigor({
+              rigorLevel: atlas.lastRigorShift!.nextRigor,
+              adaptiveRigor: false,
+            });
+            atlas.dismissRigorShift();
+          }}
+          onDismiss={atlas.dismissRigorShift}
+        />
+      )}
       <ExploreTopicBar
         isExploring={atlas.isExploringTopic}
         isGeneratingSpace={atlas.isGeneratingCartridge}
@@ -1403,5 +1422,118 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.selectedSessionContext?.pedagogicalConstraints.rigorLevel).toBe(
       'advanced',
     );
+  });
+
+  it('graduates adaptive rigor after 2 deep Socratic sessions, shows RigorShiftBanner lock control, and invalidates cached primers on rigor change', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // ml_ai_atlas defaults to adult_expert -> 'advanced' (L4)
+    expect(latestAtlas.activeSpaceRigor).toBe('advanced');
+
+    // Open & cache PrimerDrawer at L4
+    await act(async () => {
+      latestAtlas.openPrimerForNode('self_attention_transformers');
+    });
+    await flushPromises(8);
+    const cachedAtL4 = await store.getPrimerForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      'self_attention_transformers',
+    );
+    expect(cachedAtL4?.rigorLevel).toBe('advanced');
+    await act(async () => {
+      latestAtlas.closePrimer();
+    });
+    await flushPromises(2);
+
+    // Complete 2 consecutive quality-4 Socratic sessions with causal reasoning -> graduate L4 -> L5
+    const causalTranscript = [
+      {
+        role: 'user' as const,
+        content:
+          'Because dot-product variance scales linearly with d_k, dividing by sqrt(d_k) prevents softmax saturation and vanishing gradients.',
+        timestamp: '2026-12-10T12:00:00Z',
+      },
+    ];
+    for (let i = 1; i <= 2; i += 1) {
+      await act(async () => {
+        await latestAtlas.applySessionEvaluation({
+          diff: {
+            targetNodeId: 'self_attention_transformers',
+            reasoningQuality: 4,
+            demonstratedCausalReasoning: true,
+            usedMultipleChoiceOnly: false,
+            evidenceSummary: `Deep causal explanation ${i}`,
+            misconceptionsDetected: [],
+            resolvedMisconceptions: [],
+            proposedAdjacentNodes: [],
+          },
+          messages: causalTranscript,
+          mode: 'SCAFFOLD',
+          format: 'socratic',
+          providerId: 'mock',
+          now: new Date(Date.parse('2026-12-10T12:00:00Z') + i * 60_000),
+        });
+      });
+      await flushPromises(3);
+    }
+
+    expect(latestAtlas.activeSpaceRigor).toBe('specialist');
+    expect(latestAtlas.lastRigorShift?.direction).toBe('graduated');
+    expect(container.textContent).toContain('Graduated to Specialist (L5)');
+
+    // Click "Lock at L5" on RigorShiftBanner
+    const lockBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').includes('Lock at L5'),
+    );
+    expect(lockBtn).toBeDefined();
+    await act(async () => {
+      lockBtn!.click();
+    });
+    await flushPromises(3);
+    expect(latestAtlas.activeSpaceAdaptiveRigor).toBe(false);
+    expect(latestAtlas.lastRigorShift).toBeNull();
+
+    // Open RigorControlBadge popover and switch manually to Foundations (L1)
+    const badgeBtn = container.querySelector(
+      'button[aria-label^="Space rigor level:"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      badgeBtn.click();
+    });
+    await flushPromises(2);
+    const foundationsOption = Array.from(
+      container.querySelectorAll('button[role="menuitemradio"]'),
+    ).find((b) => (b.textContent ?? '').includes('Foundations')) as HTMLButtonElement;
+    await act(async () => {
+      foundationsOption.click();
+    });
+    await flushPromises(3);
+    expect(latestAtlas.activeSpaceRigor).toBe('foundations');
+
+    // Re-opening PrimerDrawer should regenerate at L1 rather than serving the stale L4 cache
+    await act(async () => {
+      latestAtlas.openPrimerForNode('self_attention_transformers');
+    });
+    await flushPromises(8);
+    const regeneratedAtL1 = await store.getPrimerForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      'self_attention_transformers',
+    );
+    expect(regeneratedAtL1?.rigorLevel).toBe('foundations');
   });
 });

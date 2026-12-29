@@ -13,11 +13,13 @@ import {
   UnsupportedCartridgeVersionError,
   defaultRigorForAudience,
   deserializeCartridge,
+  deserializeProfileBackup,
   findPrerequisiteRoots,
   migrateGraphCartridge,
   parseVisualBlockLenient,
   sanitizePrerequisiteEdges,
   serializeCartridge,
+  serializeProfileBackup,
   type KnowledgeEdge,
   type KnowledgeGraph,
 } from './index';
@@ -458,6 +460,143 @@ describe('optional practiceFluency and per-space rigor metadata', () => {
       bestStreak: 3,
       lastPracticedAt: '2026-12-10T09:30:00Z',
     });
+  });
+
+  it('round-trips rigor metadata, practiceFluency, and practice SessionRecords through profile backup while stripping embeddings', () => {
+    const graph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'backup_rigor_space',
+      title: 'Backup Rigor Space',
+      description: 'Round-trip test',
+      defaultAudienceLevel: 'adult_general',
+      rigorLevel: 'advanced',
+      adaptiveRigor: false,
+      rigorUpdatedAt: '2026-12-10T11:00:00Z',
+      nodes: [
+        {
+          id: 'n1',
+          label: 'Concept 1',
+          summary: 'Summary',
+          embedding: [0.5, 0.5, 0.7071],
+          status: 'VISITED',
+          proficiency: {
+            score: 0.78,
+            stabilityDays: 7,
+            lastReviewed: '2026-12-10T10:30:00Z',
+            evidenceCount: 2,
+            hasCausalExplanation: false,
+            practiceFluency: {
+              mcqPassed: true,
+              drillPassed: true,
+              bestStreak: 5,
+              lastPracticedAt: '2026-12-10T10:30:00Z',
+            },
+          },
+          misconceptions: ['confused X with Y'],
+        },
+      ],
+      edges: [],
+    };
+
+    const json = serializeProfileBackup({
+      profile: {
+        profileId: 'prof_test',
+        name: 'Learner',
+        audienceLevel: 'adult_general',
+        socraticStrict: true,
+        crossSpaceAnchorsEnabled: true,
+        activeGraphId: 'backup_rigor_space',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-10T11:00:00Z',
+      },
+      graphs: [graph],
+      spaceLinks: [],
+      sessions: [
+        {
+          id: 'sess_mcq',
+          profileId: 'prof_test',
+          graphId: 'backup_rigor_space',
+          targetNodeId: 'n1',
+          mode: 'SCAFFOLD',
+          format: 'mcq',
+          providerId: 'mock',
+          messages: [],
+          diff: {
+            targetNodeId: 'n1',
+            reasoningQuality: 2,
+            demonstratedCausalReasoning: false,
+            usedMultipleChoiceOnly: true,
+            evidenceSummary: 'MCQ fluency passed',
+            misconceptionsDetected: ['confused X with Y'],
+            resolvedMisconceptions: [],
+            proposedAdjacentNodes: [],
+          },
+          practiceSummary: {
+            format: 'mcq',
+            totalItems: 5,
+            correctCount: 4,
+            bestStreak: 4,
+            fluencyPassed: true,
+            accuracy: 0.8,
+            detectedMisconceptions: ['confused X with Y'],
+            itemResults: [],
+          },
+          completedAt: '2026-12-10T10:00:00Z',
+        },
+        {
+          id: 'sess_drill',
+          profileId: 'prof_test',
+          graphId: 'backup_rigor_space',
+          targetNodeId: 'n1',
+          mode: 'SCAFFOLD',
+          format: 'drill',
+          providerId: 'mock',
+          messages: [],
+          diff: {
+            targetNodeId: 'n1',
+            reasoningQuality: 3,
+            demonstratedCausalReasoning: false,
+            usedMultipleChoiceOnly: false,
+            evidenceSummary: 'Drill fluency passed',
+            misconceptionsDetected: [],
+            resolvedMisconceptions: [],
+            proposedAdjacentNodes: [],
+          },
+          practiceSummary: {
+            format: 'drill',
+            totalItems: 5,
+            correctCount: 5,
+            bestStreak: 5,
+            fluencyPassed: true,
+            accuracy: 1,
+            detectedMisconceptions: [],
+            itemResults: [],
+          },
+          completedAt: '2026-12-10T10:30:00Z',
+        },
+      ],
+      primers: [],
+      exportedAt: '2026-12-10T12:00:00Z',
+    });
+
+    expect(json).not.toContain('"embedding"');
+    const restored = deserializeProfileBackup(json);
+    const restoredGraph = restored.graphs[0]!;
+    expect(restoredGraph.rigorLevel).toBe('advanced');
+    expect(restoredGraph.adaptiveRigor).toBe(false);
+    expect(restoredGraph.rigorUpdatedAt).toBe('2026-12-10T11:00:00Z');
+    expect(restoredGraph.nodes[0]?.embedding).toBeUndefined();
+    expect(restoredGraph.nodes[0]?.proficiency.practiceFluency).toEqual({
+      mcqPassed: true,
+      drillPassed: true,
+      bestStreak: 5,
+      lastPracticedAt: '2026-12-10T10:30:00Z',
+    });
+    expect(restored.sessions).toHaveLength(2);
+    expect(restored.sessions[0]?.format).toBe('mcq');
+    expect(restored.sessions[0]?.practiceSummary?.accuracy).toBe(0.8);
+    expect(restored.sessions[1]?.format).toBe('drill');
+    expect(restored.sessions[1]?.practiceSummary?.bestStreak).toBe(5);
   });
 });
 

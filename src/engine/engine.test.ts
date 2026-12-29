@@ -1445,6 +1445,82 @@ describe('mastery engine: format-weighted FSRS, same-day damping, and transcript
     expect(enforceTranscriptMasteryFloor(diff, shortMessages, 'drill').reasoningQuality).toBe(3);
     expect(enforceTranscriptMasteryFloor(diff, shortMessages, 'mcq').reasoningQuality).toBe(3);
   });
+
+  it('damps same-day rapid-fire socratic repeats and forwards format/practiceSummary in applyCartographerDiffToGraph', () => {
+    const t0 = new Date('2026-12-10T12:00:00Z');
+    const socraticDiff: CartographerDiff = {
+      targetNodeId: 'quadratics',
+      reasoningQuality: 4,
+      demonstratedCausalReasoning: true,
+      usedMultipleChoiceOnly: false,
+      evidenceSummary: 'Deep causal synthesis.',
+      misconceptionsDetected: [],
+      resolvedMisconceptions: [],
+      proposedAdjacentNodes: [],
+    };
+
+    let socraticNode: KnowledgeNode = {
+      ...baseUnvisited,
+      status: 'VISITED',
+      proficiency: {
+        score: 0.75,
+        stabilityDays: 10,
+        lastReviewed: t0.toISOString(),
+        evidenceCount: 2,
+        hasCausalExplanation: true,
+      },
+    };
+
+    for (let i = 1; i <= 4; i += 1) {
+      const nextTime = new Date(t0.getTime() + i * 2 * 60_000);
+      expect(computeRetentionProbability(socraticNode.proficiency, nextTime)).toBeGreaterThan(
+        HIGH_RETENTION_DAMPING_THRESHOLD,
+      );
+      socraticNode = applyCartographerDiff(socraticNode, socraticDiff, nextTime, {
+        format: 'socratic',
+      });
+    }
+    expect(socraticNode.proficiency.stabilityDays - 10).toBeLessThanOrEqual(0.05);
+
+    const mcqSummary = evaluatePracticeRun('mcq', 4, [
+      { itemId: '1', correct: true, learnerAnswer: '0' },
+      { itemId: '2', correct: true, learnerAnswer: '0' },
+      { itemId: '3', correct: true, learnerAnswer: '0' },
+      { itemId: '4', correct: true, learnerAnswer: '0' },
+    ]);
+    const mcqDiff = buildPracticeCartographerDiff('quadratics', mcqSummary);
+    const graph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'graph_forward',
+      title: 'Graph Forward',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: [
+        {
+          ...baseUnvisited,
+          status: 'VISITED',
+          proficiency: {
+            score: 0.75,
+            stabilityDays: 6.8,
+            lastReviewed: '2026-12-01T12:00:00Z',
+            evidenceCount: 2,
+            hasCausalExplanation: false,
+          },
+        },
+      ],
+      edges: [],
+    };
+    const updatedGraph = applyCartographerDiffToGraph(graph, mcqDiff, {
+      now: new Date('2026-12-10T12:00:00Z'),
+      format: 'mcq',
+      practiceSummary: mcqSummary,
+    });
+    const updatedNode = updatedGraph.nodes[0]!;
+    expect(updatedNode.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(updatedNode.proficiency.hasCausalExplanation).toBe(false);
+    expect(updatedNode.proficiency.stabilityDays).toBeLessThanOrEqual(MCQ_MAX_STABILITY_DAYS);
+    expect(updatedNode.proficiency.practiceFluency?.mcqPassed).toBe(true);
+  });
 });
 
 describe('rigor engine: adaptive tier hysteresis and locking', () => {
