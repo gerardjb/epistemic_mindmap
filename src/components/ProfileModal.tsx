@@ -497,13 +497,6 @@ export function ProfileModal({
             </ul>
           </section>
 
-          {gamificationSummary && effectiveGamificationLevel !== 'off' && (
-            <EpistemicMedalsShelf
-              summary={gamificationSummary}
-              activeGraphTitle={activeGraph.title}
-            />
-          )}
-
           {/* Create New Profile Form */}
           <form
             onSubmit={(event) => void handleCreate(event)}

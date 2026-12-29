@@ -1363,6 +1363,27 @@ describe('Deterministic epistemic gamification engine', () => {
     expect(quest?.kind).toBe('memory_rescue');
     expect(quest?.nodeId).toBe('n_decayed');
 
+    // When no visited nodes have decayed retention (needsReview === false), Next Quest advances to closest_scaffold (never flagging a 100% retention node as Memory Rescue!)
+    const freshGraph: KnowledgeGraph = {
+      ...graph,
+      nodes: graph.nodes.map((n) =>
+        n.id === 'n_decayed'
+          ? {
+              ...n,
+              proficiency: {
+                ...n.proficiency,
+                lastReviewed: now.toISOString(),
+                stabilityDays: 14,
+              },
+            }
+          : n,
+      ),
+    };
+    const freshMetrics = computeGraphMetrics(freshGraph, now);
+    const freshQuest = selectNextQuest(freshGraph, freshMetrics);
+    expect(freshQuest?.kind).toBe('closest_scaffold');
+    expect(freshQuest?.nodeId).toBe('n_scaffold');
+
     // Fog of War illuminates visited nodes, reveals 1-hop scaffold neighbor, and fogs distant 2-hop frontier
     const fog = computeFogVisibility(graph, metrics);
     expect(fog.n_mastered).toBe('illuminated');

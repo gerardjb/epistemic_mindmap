@@ -322,7 +322,7 @@ export function selectNextQuest(
     const metrics = nodeMetrics.get(node.id);
     if (!metrics) continue;
 
-    if (node.status === 'VISITED' && metrics.recommendedMode === 'REVIEW') {
+    if (node.status === 'VISITED' && metrics.needsReview) {
       decayedReviews.push({
         nodeId: node.id,
         label: node.label,
