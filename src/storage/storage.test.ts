@@ -231,8 +231,8 @@ describe('Profile-scoped AtlasPersistenceStore', () => {
     expect(getActiveProfileStorageKey(DEFAULT_DATABASE_NAME)).toBe(
       'epistemic-atlas:active-profile:v1',
     );
-    expect(getActiveProfileStorageKey('epistemic-atlas-alpha1')).toBe(
-      'epistemic-atlas:active-profile:v1:epistemic-atlas-alpha1',
+    expect(getActiveProfileStorageKey('epistemic-atlas-dev')).toBe(
+      'epistemic-atlas:active-profile:v1:epistemic-atlas-dev',
     );
 
     const store = createAtlasStore({ forceMemory: true });
