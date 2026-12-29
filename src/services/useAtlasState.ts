@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { generateBridgeNodes, generateKnowledgeCartridge } from '../agents';
 import rawStarterSeeds from '../data/starter-seeds.json';
 import {
+  MASTERY_THRESHOLD,
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
   RIGOR_TIER_META,
@@ -14,16 +15,20 @@ import {
   buildNodeEmbeddingText,
   buildSpaceConstellation,
   computeEffectiveLinkDistancePx,
+  computeGamificationSummary,
   computeGraphMetrics,
   computeLinkDistancePx,
+  computePrerequisiteEntryRoots,
   computeRadialTargetRadiusPx,
   enforceTranscriptMasteryFloor,
   evaluateAdaptiveRigorShift,
   isAdaptiveRigorEnabled,
+  isConfidenceCalibrated,
   isMastered,
   mergeNodeEmbeddingsIntoGraph,
   needsReview,
   removeNodeFromGraph,
+  resolveEffectiveGamificationLevel,
   resolveSpaceRigor,
   selectCrossSpaceAnchors,
   type AddBridgePathResult,
@@ -50,12 +55,15 @@ import {
   type CartographerDiff,
   type ChallengeFormat,
   type ChatMessage,
+  type GamificationLevel,
+  type GamificationSummary,
   type KnowledgeGraph,
   type KnowledgeNode,
   type PracticeAttemptSummary,
   type ProfileMetadata,
   type ProviderId,
   type RigorLevel,
+  type SelfConfidence,
   type SessionContext,
   type SessionMode,
   type SessionRecord,
@@ -92,12 +100,15 @@ export type {
   TopicGraphFitAssessment,
 };
 export {
+  MASTERY_THRESHOLD,
   RADIAL_FRONTIER_OUTER_PX,
   RADIAL_SCAFFOLD_BOUNDARY_PX,
   RIGOR_TIER_META,
   computeEffectiveLinkDistancePx,
   computeLinkDistancePx,
+  computePrerequisiteEntryRoots,
   computeRadialTargetRadiusPx,
+  isConfidenceCalibrated,
 };
 
 export type ExploreFreeformTopicResult =
@@ -214,6 +225,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
   );
   const [graphs, setGraphs] = useState<KnowledgeGraph[]>(() => [initialDefaultCartridge]);
   const [spaceLinks, setSpaceLinks] = useState<SpaceLink[]>([]);
+  const [profileSessions, setProfileSessions] = useState<SessionRecord[]>([]);
   const [activeGraphId, setActiveGraphId] = useState<string>(initialDefaultCartridge.id);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [isChallengeOpen, setIsChallengeOpen] = useState<boolean>(false);
@@ -258,9 +270,13 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         setActiveProfileId(seeded.activeProfile.profileId);
         activeProfileIdRef.current = seeded.activeProfile.profileId;
         setGraphs(seeded.graphs);
-        const loadedLinks = await store.listSpaceLinksForProfile(seeded.activeProfile.profileId);
+        const [loadedLinks, loadedSessions] = await Promise.all([
+          store.listSpaceLinksForProfile(seeded.activeProfile.profileId),
+          store.listSessionsForProfile(seeded.activeProfile.profileId),
+        ]);
         if (cancelled) return;
         setSpaceLinks(loadedLinks);
+        setProfileSessions(loadedSessions);
         const targetGraph =
           seeded.graphs.find((g) => g.id === seeded.activeProfile.activeGraphId) ??
           seeded.graphs[0]!;
@@ -547,6 +563,23 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     return buildSpaceConstellation(graphs, activeSpaceLinks);
   }, [activeSpaceLinks, graphs]);
 
+  const effectiveGamificationLevel = useMemo<GamificationLevel>(
+    () => resolveEffectiveGamificationLevel(activeProfile),
+    [activeProfile],
+  );
+
+  const gamificationSummary = useMemo<GamificationSummary>(
+    () =>
+      computeGamificationSummary({
+        activeGraph,
+        allGraphs: graphs,
+        nodeMetrics,
+        sessions: profileSessions,
+        spaceLinks: activeSpaceLinks,
+      }),
+    [activeGraph, activeSpaceLinks, graphs, nodeMetrics, profileSessions],
+  );
+
   const selectedNode = useMemo<KnowledgeNode | null>(() => {
     if (!selectedNodeId) return null;
     return activeGraph.nodes.find((n) => n.id === selectedNodeId) ?? null;
@@ -663,11 +696,15 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       }
 
       setGraphs(profileGraphs);
-      const profileLinks = await store.listSpaceLinksForProfile(profileId);
+      const [profileLinks, loadedSessions] = await Promise.all([
+        store.listSpaceLinksForProfile(profileId),
+        store.listSessionsForProfile(profileId),
+      ]);
       if (activeProfileIdRef.current !== profileId) {
         return;
       }
       setSpaceLinks(profileLinks);
+      setProfileSessions(loadedSessions);
       const nextActiveGraph =
         profileGraphs.find((g) => g.id === targetProfile.activeGraphId) ?? profileGraphs[0]!;
       activeGraphRef.current = nextActiveGraph;
@@ -793,6 +830,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       setSpaceLinks((prev) =>
         prev.filter((link) => link.sourceGraphId !== graphId && link.targetGraphId !== graphId),
       );
+      setProfileSessions((prev) => prev.filter((session) => session.graphId !== graphId));
 
       if (activeGraphRef.current.id === graphId) {
         const nextActive = remaining[0]!;
@@ -844,6 +882,38 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       const updatedProfile = ProfileMetadataSchema.parse({
         ...activeProfileRef.current,
         crossSpaceAnchorsEnabled: enabled,
+        updatedAt: new Date().toISOString(),
+      });
+      activeProfileRef.current = updatedProfile;
+      setProfiles((prev) =>
+        prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+      );
+      await store.saveProfile(updatedProfile);
+    },
+    [store],
+  );
+
+  const setGamificationLevel = useCallback(
+    async (level: GamificationLevel) => {
+      const updatedProfile = ProfileMetadataSchema.parse({
+        ...activeProfileRef.current,
+        gamificationLevel: level,
+        updatedAt: new Date().toISOString(),
+      });
+      activeProfileRef.current = updatedProfile;
+      setProfiles((prev) =>
+        prev.map((p) => (p.profileId === updatedProfile.profileId ? updatedProfile : p)),
+      );
+      await store.saveProfile(updatedProfile);
+    },
+    [store],
+  );
+
+  const setFogOfWarEnabled = useCallback(
+    async (enabled: boolean) => {
+      const updatedProfile = ProfileMetadataSchema.parse({
+        ...activeProfileRef.current,
+        fogOfWarEnabled: enabled,
         updatedAt: new Date().toISOString(),
       });
       activeProfileRef.current = updatedProfile;
@@ -1049,6 +1119,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     setIsPrimerOpen(false);
     await store.saveGraphForProfile(targetProfileId, freshCopy);
     await store.deleteGraphArtifacts(targetProfileId, freshCopy.id);
+    setProfileSessions((prev) => prev.filter((session) => session.graphId !== freshCopy.id));
     setStatusNotice({
       type: 'success',
       message: `Reset "${freshCopy.title}" back to its starter seed state.`,
@@ -1092,6 +1163,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       format?: ChallengeFormat;
       practiceSummary?: PracticeAttemptSummary;
       providerId: ProviderId;
+      selfConfidence?: SelfConfidence;
       acceptedCandidateIds?: readonly string[];
       now?: Date;
     }): Promise<SessionEvaluationOutcome> => {
@@ -1123,6 +1195,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         providerId: params.providerId,
         messages: [...params.messages],
         diff: safeDiff,
+        ...(params.selfConfidence ? { selfConfidence: params.selfConfidence } : {}),
         completedAt: now.toISOString(),
       });
       await store.saveSessionRecord(sessionRecord);
@@ -1152,6 +1225,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       setGraphs((prev) => prev.map((g) => (g.id === updatedGraph.id ? updatedGraph : g)));
       await store.saveGraphForProfile(targetProfileId, updatedGraph);
       setSelectedNodeSessions((prev) => [sessionRecord, ...prev]);
+      if (activeProfileIdRef.current === targetProfileId) {
+        setProfileSessions(allProfileSessions);
+      }
 
       return {
         beforeNode,
@@ -1682,6 +1758,10 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         audienceLevel: bundle.profile.audienceLevel,
         socraticStrict: bundle.profile.socraticStrict,
         crossSpaceAnchorsEnabled: bundle.profile.crossSpaceAnchorsEnabled,
+        ...(bundle.profile.gamificationLevel
+          ? { gamificationLevel: bundle.profile.gamificationLevel }
+          : {}),
+        fogOfWarEnabled: bundle.profile.fogOfWarEnabled,
         activeGraphId: targetActiveGraphId,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -1705,6 +1785,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
         restoredLinks.push(remappedLink);
       }
 
+      const restoredSessions: SessionRecord[] = [];
       for (let i = 0; i < bundle.sessions.length; i += 1) {
         const session = bundle.sessions[i]!;
         const remappedSession = SessionRecordSchema.parse({
@@ -1713,6 +1794,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
           profileId: newProfileId,
         });
         await store.saveSessionRecord(remappedSession);
+        restoredSessions.push(remappedSession);
       }
 
       for (const entry of bundle.primers) {
@@ -1726,6 +1808,7 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
       setStoredActiveProfileId(newProfileId);
       setGraphs(bundle.graphs);
       setSpaceLinks(restoredLinks);
+      setProfileSessions(restoredSessions);
       const nextActiveGraph =
         bundle.graphs.find((g) => g.id === targetActiveGraphId) ?? bundle.graphs[0]!;
       activeGraphRef.current = nextActiveGraph;
@@ -1837,6 +1920,9 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     graphSummaries,
     spaceLinks: activeSpaceLinks,
     constellation,
+    gamificationSummary,
+    effectiveGamificationLevel,
+    fogOfWarEnabled: activeProfile.fogOfWarEnabled,
     activeGraph,
     activeSpaceRigor,
     activeSpaceAdaptiveRigor,
@@ -1864,6 +1950,8 @@ export function useAtlasState(storeOrOptions?: AtlasPersistenceStore | UseAtlasS
     clearStatusNotice,
     setSocraticStrict,
     setCrossSpaceAnchorsEnabled,
+    setGamificationLevel,
+    setFogOfWarEnabled,
     selectProfile,
     createProfile,
     deleteProfile,

@@ -11,6 +11,7 @@ import type {
   KnowledgeNode,
   PracticeAttemptSummary,
   ProviderId,
+  SelfConfidence,
   SessionContext,
   SessionMode,
 } from '../schema';
@@ -41,6 +42,7 @@ export type UseChallengeSessionOptions = {
     format?: ChallengeFormat;
     practiceSummary?: PracticeAttemptSummary;
     providerId: ProviderId;
+    selfConfidence?: SelfConfidence;
   }) => Promise<SessionEvaluationOutcome>;
 };
 
@@ -182,7 +184,7 @@ export function useChallengeSession({
     [isEvaluating, isStreaming, messages, runTutorTurn],
   );
 
-  const completeAndEvaluate = useCallback(async () => {
+  const completeAndEvaluate = useCallback(async (selfConfidence?: SelfConfidence) => {
     if (isStreaming || isEvaluating) return;
 
     abortRef.current?.abort();
@@ -214,6 +216,7 @@ export function useChallengeSession({
         mode: contextSnapshot.sessionMode,
         format: 'socratic',
         providerId,
+        ...(selfConfidence ? { selfConfidence } : {}),
       });
 
       setEvaluation({

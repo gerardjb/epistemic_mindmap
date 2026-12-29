@@ -14,9 +14,12 @@ import {
 import {
   MAX_PROFILE_BACKUP_BYTES,
   type AudienceLevel,
+  type GamificationLevel,
+  type GamificationSummary,
   type KnowledgeGraph,
   type ProfileMetadata,
 } from '../schema';
+import { EpistemicMedalsShelf } from './EpistemicMedalsShelf';
 
 const AUDIENCE_OPTIONS: Array<{ value: AudienceLevel; label: string; hint: string }> = [
   {
@@ -48,6 +51,9 @@ export type ProfileModalProps = {
   profileGraphs: KnowledgeGraph[];
   activeGraph: KnowledgeGraph;
   starterCartridges: KnowledgeGraph[];
+  gamificationSummary?: GamificationSummary;
+  effectiveGamificationLevel?: GamificationLevel;
+  onUpdateGamificationLevel?: (level: GamificationLevel) => Promise<void>;
   onSelectProfile: (profileId: string) => void;
   onCreateProfile: (input: {
     name: string;
@@ -72,6 +78,9 @@ export function ProfileModal({
   profileGraphs,
   activeGraph,
   starterCartridges,
+  gamificationSummary,
+  effectiveGamificationLevel = 'subtle',
+  onUpdateGamificationLevel,
   onSelectProfile,
   onCreateProfile,
   onDeleteProfile,
@@ -243,6 +252,46 @@ export function ProfileModal({
               </select>
             </div>
 
+            {onUpdateGamificationLevel && (
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Expedition Mode (Quests, Streaks &amp; Epistemic Medals)
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Gamification intensity"
+                    className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    {(
+                      [
+                        { id: 'full', label: 'Full' },
+                        { id: 'subtle', label: 'Subtle' },
+                        { id: 'off', label: 'Off' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => void onUpdateGamificationLevel(opt.id)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                          effectiveGamificationLevel === opt.id
+                            ? 'bg-indigo-600 text-white shadow-2xs dark:bg-indigo-500'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Defaults to Full for youth profiles and Subtle for adults. Rewards real causal
+                  reasoning, misconception repair, and active recall—never clicks or passive reading.
+                </p>
+              </div>
+            )}
+
             {/* Cartridges inside active profile */}
             <div>
               <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -387,6 +436,13 @@ export function ProfileModal({
               </div>
             )}
           </section>
+
+          {gamificationSummary && effectiveGamificationLevel !== 'off' && (
+            <EpistemicMedalsShelf
+              summary={gamificationSummary}
+              activeGraphTitle={activeGraph.title}
+            />
+          )}
 
           {/* Existing Profiles List */}
           <section>

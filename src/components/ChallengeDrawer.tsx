@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   CheckCircle2,
   Compass,
   Layers,
@@ -23,9 +22,11 @@ import type {
   CartographerDiff,
   ChallengeFormat,
   ChatMessage,
+  GamificationLevel,
   PracticeAttemptSummary,
   ProviderId,
   RemediationSpaceSuggestion,
+  SelfConfidence,
   SessionContext,
   SessionMode,
 } from '../schema';
@@ -35,6 +36,7 @@ import { PROVIDER_CATALOG } from '../services/useProviderSettings';
 import { useRemediation } from '../services/useRemediation';
 import { useVoiceMode } from '../services/useVoiceMode';
 import { DrillPracticeLoop } from './DrillPracticeLoop';
+import { MasteryCeremonyCard } from './MasteryCeremonyCard';
 import { McqPracticeLoop } from './McqPracticeLoop';
 import { RemediationPlanPanel } from './RemediationPlanPanel';
 import { RichMessageContent } from './RichMessageContent';
@@ -90,6 +92,7 @@ export type ChallengeDrawerProps = {
     format?: ChallengeFormat;
     practiceSummary?: PracticeAttemptSummary;
     providerId: ProviderId;
+    selfConfidence?: SelfConfidence;
   }) => Promise<SessionEvaluationOutcome>;
   onAddCandidates: (targetNodeId: string, candidates: readonly CandidateNode[]) => Promise<unknown>;
   onAddPrerequisiteChain?: (
@@ -98,11 +101,12 @@ export type ChallengeDrawerProps = {
   ) => Promise<{ addedNodeIds: string[]; chainNodeIds: string[] }>;
   onLaunchFoundationsSpace?: (suggestion: RemediationSpaceSuggestion) => void;
   onSelectNode?: (nodeId: string) => void;
+  gamificationLevel?: GamificationLevel;
   onOpenSettings: () => void;
   onClose: () => void;
 };
 
-type ConfidenceLevel = 'guessing' | 'intuition' | 'solid';
+type ConfidenceLevel = SelfConfidence;
 
 const CONFIDENCE_OPTIONS: Array<{ id: ConfidenceLevel; label: string }> = [
   { id: 'guessing', label: 'Guessing' },
@@ -143,12 +147,17 @@ export function ChallengeDrawer({
   onAddPrerequisiteChain,
   onLaunchFoundationsSpace,
   onSelectNode,
+  gamificationLevel = 'subtle',
   onOpenSettings,
   onClose,
 }: ChallengeDrawerProps) {
   const [format, setFormat] = useState<ChallengeFormat>(initialFormat);
   const [draft, setDraft] = useState('');
   const [confidence, setConfidence] = useState<ConfidenceLevel | null>(null);
+  const lastConfidenceRef = useRef<ConfidenceLevel | null>(null);
+  const [evaluatedConfidence, setEvaluatedConfidence] = useState<SelfConfidence | undefined>(
+    undefined,
+  );
   const [addingCandidateId, setAddingCandidateId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -223,9 +232,11 @@ export function ChallengeDrawer({
     });
   };
 
-  // Stop active mic when switching target node
+  // Stop active mic and reset recorded self-confidence when switching target node
   useEffect(() => {
     stopListening();
+    lastConfidenceRef.current = null;
+    setEvaluatedConfidence(undefined);
   }, [activeContext.targetNode.id, stopListening]);
 
   const modeStyle = MODE_STYLE[activeContext.sessionMode];
@@ -257,6 +268,9 @@ export function ChallengeDrawer({
     const confidenceTag = confidence
       ? `[Self-assessed confidence: ${CONFIDENCE_OPTIONS.find((c) => c.id === confidence)?.label}] `
       : '';
+    if (confidence) {
+      lastConfidenceRef.current = confidence;
+    }
     setDraft('');
     setConfidence(null);
     await sendMessage(`${confidenceTag}${trimmed}`);
@@ -331,6 +345,8 @@ export function ChallengeDrawer({
               type="button"
               onClick={() => {
                 stopListening();
+                lastConfidenceRef.current = null;
+                setEvaluatedConfidence(undefined);
                 restartSession();
               }}
               disabled={isStreaming || isEvaluating}
@@ -581,44 +597,13 @@ export function ChallengeDrawer({
               </span>
             </div>
 
-            {/* Deterministic Before -> After Canvas Diff */}
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl border border-emerald-200/80 bg-white/90 p-2.5 dark:border-emerald-800/60 dark:bg-slate-900/80">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">Proficiency</div>
-                <div className="mt-1 flex items-center gap-1.5 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  <span>{Math.round(evaluation.beforeNode.proficiency.score * 100)}%</span>
-                  <ArrowRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span className="text-emerald-700 dark:text-emerald-300">
-                    {Math.round(evaluation.afterNode.proficiency.score * 100)}%
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-emerald-200/80 bg-white/90 p-2.5 dark:border-emerald-800/60 dark:bg-slate-900/80">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Status & Stability
-                </div>
-                <div className="mt-1 flex items-center gap-1.5 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  <span>{evaluation.afterNode.status}</span>
-                  <span>·</span>
-                  <span>{evaluation.afterNode.proficiency.stabilityDays}d</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Mastery Gate Indicator */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {evaluation.afterNode.proficiency.hasCausalExplanation ? (
-                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-100 px-2 py-0.5 font-medium text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200">
-                  <Sparkles className="h-3 w-3" />
-                  Causal Reasoning Verified (Mastery Gate Unlocked)
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
-                  Mastery Gate Active: Score capped &lt;80% until free-text causal reasoning is demonstrated
-                </span>
-              )}
-            </div>
+            {/* Mastery Gate Ceremony & Confidence Calibration Reveal */}
+            <MasteryCeremonyCard
+              evaluation={evaluation}
+              sessionMode={activeContext.sessionMode}
+              selfConfidence={evaluatedConfidence}
+              gamificationLevel={gamificationLevel}
+            />
 
             <p className="leading-relaxed text-slate-700 dark:text-slate-200">
               {evaluation.diff.evidenceSummary}
@@ -927,7 +912,11 @@ export function ChallengeDrawer({
 
             <button
               type="button"
-              onClick={() => void completeAndEvaluate()}
+              onClick={() => {
+                const submittedConfidence = confidence ?? lastConfidenceRef.current ?? undefined;
+                setEvaluatedConfidence(submittedConfidence);
+                void completeAndEvaluate(submittedConfidence);
+              }}
               disabled={userTurnCount === 0 || isStreaming || isEvaluating}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-400"
             >

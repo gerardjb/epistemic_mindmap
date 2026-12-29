@@ -505,6 +505,7 @@ describe('optional practiceFluency and per-space rigor metadata', () => {
         audienceLevel: 'adult_general',
         socraticStrict: true,
         crossSpaceAnchorsEnabled: true,
+        fogOfWarEnabled: false,
         activeGraphId: 'backup_rigor_space',
         createdAt: '2026-12-01T00:00:00Z',
         updatedAt: '2026-12-10T11:00:00Z',

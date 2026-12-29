@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { SelfConfidenceSchema } from './gamification';
+import { PracticeAttemptSummarySchema } from './practice';
 import {
   CartographerDiffSchema,
   ChallengeFormatSchema,
   ChatMessageSchema,
   SessionModeSchema,
 } from './session';
-import { PracticeAttemptSummarySchema } from './practice';
 
 export const ProviderIdSchema = z.enum([
   'mock',
@@ -80,6 +81,7 @@ export const SessionRecordSchema = z.object({
   providerId: ProviderIdSchema,
   messages: z.array(ChatMessageSchema),
   diff: CartographerDiffSchema,
+  selfConfidence: SelfConfidenceSchema.optional(),
   completedAt: z.iso.datetime(),
 });
 export type SessionRecord = z.infer<typeof SessionRecordSchema>;
