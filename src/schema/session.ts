@@ -1,11 +1,15 @@
 import { z } from 'zod';
-import { AudienceLevelSchema, EdgeRelationSchema } from './graph';
+import { AudienceLevelSchema, EdgeRelationSchema, RigorLevelSchema } from './graph';
 
 export const SessionModeSchema = z.enum(['REVIEW', 'SCAFFOLD', 'FRONTIER']);
 export type SessionMode = z.infer<typeof SessionModeSchema>;
 
+export const ChallengeFormatSchema = z.enum(['socratic', 'mcq', 'drill']);
+export type ChallengeFormat = z.infer<typeof ChallengeFormatSchema>;
+
 export const PedagogicalConstraintsSchema = z.object({
   audienceLevel: AudienceLevelSchema,
+  rigorLevel: RigorLevelSchema.optional(),
   socraticStrict: z.boolean().default(true),
   maxTurnsBeforeDiagnostic: z.number().int().min(1).max(10).default(4),
 });

@@ -10,10 +10,14 @@ import {
 } from 'lucide-react';
 import {
   CARTRIDGE_NODE_COUNT_BY_PRESET,
+  RIGOR_LEVELS,
+  defaultRigorForAudience,
   type AudienceLevel,
   type CartridgeSizePreset,
   type ProviderId,
+  type RigorLevel,
 } from '../schema';
+import { RIGOR_TIER_META } from '../services/useAtlasState';
 
 const AUDIENCE_OPTIONS: Array<{ value: AudienceLevel; label: string; hint: string }> = [
   {
@@ -72,6 +76,7 @@ export type CreateSpaceModalProps = {
     topic: string;
     focusContext?: string;
     audienceLevel: AudienceLevel;
+    rigorLevel?: RigorLevel;
     alsoUpdateProfileAudience: boolean;
     nodeCount: number;
     signal: AbortSignal;
@@ -101,6 +106,10 @@ export function CreateSpaceModal({
   const [audienceLevel, setAudienceLevel] = useState<AudienceLevel>(
     initialAudienceLevel ?? defaultAudienceLevel,
   );
+  const [rigorLevel, setRigorLevel] = useState<RigorLevel>(
+    defaultRigorForAudience(initialAudienceLevel ?? defaultAudienceLevel),
+  );
+  const [rigorManuallySet, setRigorManuallySet] = useState(false);
   const [alsoUpdateProfileAudience, setAlsoUpdateProfileAudience] = useState<boolean>(
     defaultUpdateProfileAudience,
   );
@@ -117,6 +126,8 @@ export function CreateSpaceModal({
     setTopic(initialTopic);
     setFocusContext(initialFocusContext);
     setAudienceLevel(resolvedAudience);
+    setRigorLevel(defaultRigorForAudience(resolvedAudience));
+    setRigorManuallySet(false);
     setAlsoUpdateProfileAudience(
       defaultUpdateProfileAudience && resolvedAudience !== defaultAudienceLevel,
     );
@@ -179,6 +190,7 @@ export function CreateSpaceModal({
         topic: trimmedTopic,
         focusContext: focusContext.trim() || undefined,
         audienceLevel,
+        rigorLevel,
         alsoUpdateProfileAudience:
           alsoUpdateProfileAudience && audienceLevel !== defaultAudienceLevel,
         nodeCount,
@@ -376,7 +388,13 @@ export function CreateSpaceModal({
               id="create-space-audience"
               disabled={isGenerating}
               value={audienceLevel}
-              onChange={(event) => setAudienceLevel(event.target.value as AudienceLevel)}
+              onChange={(event) => {
+                const nextAudience = event.target.value as AudienceLevel;
+                setAudienceLevel(nextAudience);
+                if (!rigorManuallySet) {
+                  setRigorLevel(defaultRigorForAudience(nextAudience));
+                }
+              }}
               className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               {AUDIENCE_OPTIONS.map((option) => (
@@ -385,6 +403,36 @@ export function CreateSpaceModal({
                 </option>
               ))}
             </select>
+            <div className="mt-2.5">
+              <label
+                htmlFor="create-space-rigor"
+                className="block text-xs font-semibold text-slate-800 dark:text-slate-200"
+              >
+                Starting Space Rigor{' '}
+                <span className="font-normal text-slate-400 dark:text-slate-500">
+                  (independent of voice/tone)
+                </span>
+              </label>
+              <select
+                id="create-space-rigor"
+                disabled={isGenerating}
+                value={rigorLevel}
+                onChange={(event) => {
+                  setRigorManuallySet(true);
+                  setRigorLevel(event.target.value as RigorLevel);
+                }}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {RIGOR_LEVELS.map((level) => {
+                  const meta = RIGOR_TIER_META[level];
+                  return (
+                    <option key={level} value={level}>
+                      {meta.shortLabel} · {meta.label} — {meta.description}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
             {audienceLevel !== defaultAudienceLevel && (
               <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-950 dark:border-indigo-500/35 dark:bg-indigo-950/35 dark:text-indigo-200">
                 <input

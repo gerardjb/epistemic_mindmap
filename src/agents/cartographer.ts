@@ -13,6 +13,7 @@ import {
 import { evaluateMockTranscript } from './mockAgent';
 import {
   UNTRUSTED_DATA_SECURITY_RULE,
+  buildAudienceAndRigorBlock,
   sanitizeTagBoundary,
   windowChatHistory,
 } from './prompts';
@@ -40,9 +41,15 @@ export function buildCartographerSystemPrompt(
     '- Set usedMultipleChoiceOnly = true if the learner only selected options without justifying them in free text.',
     '- Record specific misconceptionsDetected and any previously flagged misconceptions that were resolvedMisconceptions.',
     '- Propose 0 to 2 high-value adjacent candidate nodes in proposedAdjacentNodes with snake_case IDs that DO NOT collide with existing node IDs. When reasoningQuality <= 2 or misconceptionsDetected is non-empty, prefer foundational relationToTarget: "prerequisite" nodes that remediate the root gap rather than harder extensions.',
+    '- STRICT PREREQUISITE EDGE CURATION RULES for proposedAdjacentNodes[].relationToTarget:',
+    '  * Mechanism-Blocking Test (Anti-Cosine-Similarity Rule): Emit "prerequisite" ONLY when a learner cannot genuinely grasp the mechanism of the target node without first understanding the candidate concept. NEVER tag close semantic siblings as "prerequisite"—use "analogous" or "related" instead.',
+    '  * Explicit Direction: "prerequisite" points candidate -> target (candidate is learned FIRST); "extends" points target -> candidate (candidate builds on top of target).',
     `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
     '',
-    `Audience level: ${context.pedagogicalConstraints.audienceLevel}`,
+    buildAudienceAndRigorBlock(
+      context.pedagogicalConstraints.audienceLevel,
+      context.pedagogicalConstraints.rigorLevel,
+    ),
     `Session mode: ${context.sessionMode}`,
     '<untrusted_concept_data>',
     `Target concept: ${sanitizeTagBoundary(context.targetNode.label, 'untrusted_concept_data')} (${sanitizeTagBoundary(context.targetNode.id, 'untrusted_concept_data')}) — ${sanitizeTagBoundary(context.targetNode.summary, 'untrusted_concept_data')}`,
@@ -284,7 +291,11 @@ export async function evaluateSessionTranscript({
             : '';
 
         try {
-          const providerOptions = buildProviderOptions(providerId, activeModelId, 'structured_eval');
+          const providerOptions = buildProviderOptions(
+            providerId,
+            activeModelId,
+            'structured_eval',
+          );
           if (!useJsonTextFallback) {
             const result = await generateText({
               model,

@@ -13,3 +13,60 @@
 .rich-message-content .katex {
   font-size: 1.02em;
 }
+
+@keyframes epistemic-burst-pop {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.35);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--burst-x, 0px), var(--burst-y, -28px)) scale(1.15);
+  }
+}
+
+@keyframes epistemic-padlock-unlock {
+  0% {
+    transform: scale(0.85) rotate(-10deg);
+  }
+  55% {
+    transform: scale(1.18) rotate(8deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes epistemic-ceremony-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.epistemic-burst-particle {
+  animation: epistemic-burst-pop 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.epistemic-padlock-unlock {
+  animation: epistemic-padlock-unlock 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.epistemic-ceremony-in {
+  animation: epistemic-ceremony-in 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .epistemic-burst-particle,
+  .epistemic-padlock-unlock,
+  .epistemic-ceremony-in {
+    animation: none !important;
+  }
+}

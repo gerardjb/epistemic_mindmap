@@ -3,12 +3,14 @@ import {
   ArrowLeft,
   Compass,
   Download,
+  Flame,
   Moon,
   MoreVertical,
   Orbit,
   Settings2,
   Sparkles,
   Sun,
+  Trophy,
   Upload,
   Users,
   X,
@@ -17,11 +19,13 @@ import { ChallengeDrawer } from './components/ChallengeDrawer';
 import { CreateSpaceModal } from './components/CreateSpaceModal';
 import { ExploreTopicBar, type DistalTopicNudge } from './components/ExploreTopicBar';
 import { KnowledgeCloud } from './components/KnowledgeCloud';
+import { NextQuestCard } from './components/NextQuestCard';
 import { NodeInspector } from './components/NodeInspector';
 import { PrimerDrawer } from './components/PrimerDrawer';
 import { ProfileModal } from './components/ProfileModal';
 import { ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
+import { RigorControlBadge, RigorShiftBanner } from './components/RigorControlBadge';
 import { SpaceConstellation } from './components/SpaceConstellation';
 import { SpaceSwitcher } from './components/SpaceSwitcher';
 import { WelcomeBanner } from './components/WelcomeBanner';
@@ -70,7 +74,14 @@ export function App() {
     graphSummaries,
     spaceLinks,
     constellation,
+    gamificationSummary,
+    effectiveGamificationLevel,
     activeGraph,
+    activeSpaceRigor,
+    activeSpaceAdaptiveRigor,
+    lastRigorShift,
+    dismissRigorShift,
+    updateActiveGraphRigor,
     nodeMetrics,
     summaryStats,
     selectedNodeId,
@@ -91,6 +102,9 @@ export function App() {
     clearStatusNotice,
     setSocraticStrict,
     setCrossSpaceAnchorsEnabled,
+    setGamificationLevel,
+    fogOfWarEnabled,
+    setFogOfWarEnabled,
     selectProfile,
     createProfile,
     deleteProfile,
@@ -178,6 +192,7 @@ export function App() {
   const tutorRoute = useMemo(() => resolveTaskModel('tutor_chat'), [resolveTaskModel]);
   const primerRoute = useMemo(() => resolveTaskModel('primer_exposition'), [resolveTaskModel]);
   const evalRoute = useMemo(() => resolveTaskModel('structured_eval'), [resolveTaskModel]);
+  const practiceRoute = useMemo(() => resolveTaskModel('practice_generation'), [resolveTaskModel]);
   const curriculumRoute = useMemo(() => resolveTaskModel('curriculum_design'), [resolveTaskModel]);
   const bridgeRoute = useMemo(() => resolveTaskModel('bridge_generation'), [resolveTaskModel]);
   const fastDecisionRoute = useMemo(() => resolveTaskModel('fast_decision'), [resolveTaskModel]);
@@ -323,6 +338,13 @@ export function App() {
                 onUnlinkSpaces={unlinkSpaces}
                 onOpenNewSpace={() => openCreateSpaceModal()}
               />
+              {viewMode === 'space' && (
+                <RigorControlBadge
+                  rigorLevel={activeSpaceRigor}
+                  adaptiveRigor={activeSpaceAdaptiveRigor}
+                  onChangeRigor={updateActiveGraphRigor}
+                />
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -376,6 +398,30 @@ export function App() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {effectiveGamificationLevel !== 'off' && (
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(true)}
+              className="hidden items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/90 px-2 py-1.5 text-xs font-semibold text-amber-900 shadow-xs transition hover:bg-amber-100 sm:inline-flex sm:px-2.5 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200 dark:hover:bg-amber-900/50"
+              title={`Thinking Streak: ${gamificationSummary.streak.currentStreakDays}d · Epistemic Medals: ${gamificationSummary.unlockedMedalCount}/${gamificationSummary.totalMedalCount}`}
+              aria-label={`Open Explorer progress: ${gamificationSummary.streak.currentStreakDays} day streak and ${gamificationSummary.unlockedMedalCount} of ${gamificationSummary.totalMedalCount} medals`}
+            >
+              <span className="inline-flex items-center gap-0.5">
+                <Flame className="h-3.5 w-3.5 text-orange-500" />
+                <span className="font-mono text-[11px]">
+                  {gamificationSummary.streak.currentStreakDays}d
+                </span>
+              </span>
+              <span className="text-amber-400 dark:text-amber-600">·</span>
+              <span className="inline-flex items-center gap-0.5">
+                <Trophy className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
+                <span className="font-mono text-[11px]">
+                  {gamificationSummary.unlockedMedalCount}/{gamificationSummary.totalMedalCount}
+                </span>
+              </span>
+            </button>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -392,7 +438,7 @@ export function App() {
             title="Import a portable .json knowledge cartridge"
           >
             <Upload className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Import</span>
+            <span className="hidden 2xl:inline">Import</span>
           </button>
 
           <button
@@ -402,7 +448,7 @@ export function App() {
             title="Export stripped .json cartridge (no embeddings or API keys)"
           >
             <Download className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Export</span>
+            <span className="hidden 2xl:inline">Export</span>
           </button>
 
           <button
@@ -414,9 +460,10 @@ export function App() {
                 : 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/50 dark:bg-amber-950/40 dark:text-amber-300'
             }`}
             aria-label="Open AI provider and BYOK settings"
+            title={`AI Provider: ${activeProviderMeta.shortLabel}`}
           >
             <Settings2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span className="max-w-[76px] truncate sm:max-w-none">{activeProviderMeta.shortLabel}</span>
+            <span className="hidden sm:inline">{activeProviderMeta.shortLabel}</span>
           </button>
 
           <button
@@ -428,12 +475,12 @@ export function App() {
             {theme === 'dark' ? (
               <>
                 <Sun className="h-3.5 w-3.5 text-amber-400" />
-                <span className="hidden lg:inline">Light</span>
+                <span className="hidden 2xl:inline">Light</span>
               </>
             ) : (
               <>
                 <Moon className="h-3.5 w-3.5 text-indigo-600" />
-                <span className="hidden lg:inline">Dark</span>
+                <span className="hidden 2xl:inline">Dark</span>
               </>
             )}
           </button>
@@ -471,6 +518,28 @@ export function App() {
                 </div>
 
                 <div className="space-y-0.5 py-1">
+                  {effectiveGamificationLevel !== 'off' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsMobileMenuOpen(false);
+                        setIsProfileModalOpen(true);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-amber-900 hover:bg-amber-50 sm:hidden dark:text-amber-200 dark:hover:bg-amber-950/50"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                        <span>Explorer Progress</span>
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold">
+                        {gamificationSummary.streak.currentStreakDays}d ·{' '}
+                        {gamificationSummary.unlockedMedalCount}/
+                        {gamificationSummary.totalMedalCount}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     role="menuitem"
@@ -537,6 +606,20 @@ export function App() {
           </div>
         </div>
       </header>
+
+      {viewMode === 'space' && lastRigorShift && (
+        <RigorShiftBanner
+          shift={lastRigorShift}
+          onLockCurrentRigor={() => {
+            void updateActiveGraphRigor({
+              rigorLevel: lastRigorShift.nextRigor,
+              adaptiveRigor: false,
+            });
+            dismissRigorShift();
+          }}
+          onDismiss={dismissRigorShift}
+        />
+      )}
 
       {viewMode === 'space' && activeReturnLink && activeReturnParentSummary && (
         <div
@@ -658,11 +741,25 @@ export function App() {
               theme={theme}
               selectedNodeId={selectedNodeId}
               onSelectNode={selectNode}
+              fogOfWarEnabled={fogOfWarEnabled}
+              fogVisibilityByNodeId={gamificationSummary.fogVisibilityByNodeId}
+              onToggleFogOfWar={(enabled) => void setFogOfWarEnabled(enabled)}
+              domainMastery={gamificationSummary.domainMastery}
+              gamificationLevel={effectiveGamificationLevel}
             />
             {!selectedNode && !isChallengeOpen && !isPrimerOpen && (
               <WelcomeBanner
                 isMockMode={activeProvider === 'mock'}
                 onOpenSettings={() => setIsSettingsOpen(true)}
+              />
+            )}
+            {!isChallengeOpen && !isPrimerOpen && (
+              <NextQuestCard
+                summary={gamificationSummary}
+                level={effectiveGamificationLevel}
+                onStartChallenge={openChallengeForNode}
+                onOpenPrimer={openPrimerForNode}
+                onSelectNode={selectNode}
               />
             )}
           </div>
@@ -737,6 +834,8 @@ export function App() {
             fallbackModelIds={tutorRoute.fallbackModelIds}
             evalModelId={evalRoute.modelId}
             evalFallbackModelIds={evalRoute.fallbackModelIds}
+            practiceModelId={practiceRoute.modelId}
+            practiceFallbackModelIds={practiceRoute.fallbackModelIds}
             routingMode={routingMode}
             apiKey={getApiKey(activeProvider)}
             onCommitEvaluation={applySessionEvaluation}
@@ -744,6 +843,7 @@ export function App() {
             onAddPrerequisiteChain={addPrerequisiteChainToActiveGraph}
             onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
             onSelectNode={handleJumpToPrerequisiteNode}
+            gamificationLevel={effectiveGamificationLevel}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onClose={closeChallenge}
           />
@@ -766,6 +866,7 @@ export function App() {
           topic,
           focusContext,
           audienceLevel,
+          rigorLevel,
           alsoUpdateProfileAudience,
           nodeCount,
           signal,
@@ -774,6 +875,7 @@ export function App() {
             topic,
             focusContext,
             audienceLevel,
+            ...(rigorLevel ? { rigorLevel } : {}),
             nodeCount,
             providerId: activeProvider,
             modelId: curriculumRoute.modelId,
@@ -837,6 +939,9 @@ export function App() {
         profileGraphs={graphs}
         activeGraph={activeGraph}
         starterCartridges={starterCartridges}
+        gamificationSummary={gamificationSummary}
+        effectiveGamificationLevel={effectiveGamificationLevel}
+        onUpdateGamificationLevel={setGamificationLevel}
         onSelectProfile={(profileId) => void selectProfile(profileId)}
         onCreateProfile={createProfile}
         onDeleteProfile={deleteProfile}

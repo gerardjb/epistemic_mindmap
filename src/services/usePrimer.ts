@@ -72,6 +72,7 @@ export function usePrimer({
 
   const targetNodeId = sessionContext.targetNode.id;
   const audienceLevel = sessionContext.pedagogicalConstraints.audienceLevel;
+  const rigorLevel = sessionContext.pedagogicalConstraints.rigorLevel;
 
   const generateFresh = useCallback(async () => {
     abortRef.current?.abort();
@@ -270,7 +271,11 @@ export function usePrimer({
         const cached = await persistence.getPrimerForNode(profileId, graphId, targetNodeId);
         if (cancelled) return;
 
-        if (cached && cached.audienceLevel === audienceLevel) {
+        if (
+          cached &&
+          cached.audienceLevel === audienceLevel &&
+          (!rigorLevel || cached.rigorLevel === rigorLevel)
+        ) {
           setPrimer(cached);
           primerRef.current = cached;
           setStreamingBody(cached.markdownBody);
@@ -293,7 +298,7 @@ export function usePrimer({
       cancelled = true;
       abortRef.current?.abort();
     };
-  }, [audienceLevel, generateFresh, graphId, persistence, profileId, targetNodeId]);
+  }, [audienceLevel, generateFresh, graphId, persistence, profileId, rigorLevel, targetNodeId]);
 
   const cancelStreaming = useCallback(() => {
     if (!isStreaming && !isFollowUpStreaming) return;

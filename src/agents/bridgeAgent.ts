@@ -8,11 +8,12 @@ import {
   type LlmUsageEvent,
   type ModelRoutingMode,
   type ProviderId,
+  type RigorLevel,
   type TelemetrySource,
 } from '../schema';
 import {
-  AUDIENCE_REGISTER_GUIDANCE,
   UNTRUSTED_DATA_SECURITY_RULE,
+  buildAudienceAndRigorBlock,
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
@@ -23,6 +24,7 @@ export type GenerateBridgeNodesOptions = {
   anchorNode: Pick<KnowledgeNode, 'id' | 'label' | 'summary' | 'domain'>;
   targetNode: Pick<KnowledgeNode, 'id' | 'label' | 'summary' | 'domain'>;
   audienceLevel: AudienceLevel;
+  rigorLevel?: RigorLevel;
   existingNodeIds?: readonly string[];
   stepCount?: number;
   providerId: ProviderId;
@@ -183,13 +185,13 @@ function buildMockBridgeProposal({
   });
 }
 
-function buildBridgeSystemPrompt(options: GenerateBridgeNodesOptions): string {
+export function buildBridgeSystemPrompt(options: GenerateBridgeNodesOptions): string {
   const count = Math.max(1, Math.min(3, options.stepCount ?? 2));
   return [
     'You are the Epistemic Atlas Bridge Cartographer.',
     `Design an ordered sequence of exactly ${count} intermediate stepping-stone knowledge nodes that progressively span the conceptual distance from a mastered anchor concept to a distant frontier target concept.`,
     '',
-    AUDIENCE_REGISTER_GUIDANCE[options.audienceLevel],
+    buildAudienceAndRigorBlock(options.audienceLevel, options.rigorLevel),
     '',
     'RULES:',
     `- fromAnchorId MUST equal "${options.anchorNode.id}".`,

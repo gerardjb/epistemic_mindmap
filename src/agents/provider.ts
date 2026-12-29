@@ -62,10 +62,10 @@ export function supportsCustomTemperature(providerId: ProviderId, modelId?: stri
  *   1,000+ hidden thinking tokens and 6s+ TTFT on standard Socratic turns or rubric calls.
  * - **Google Gemini 2.5** (`thinkingFormat: "budget"`): applies compact positive token budgets
  *   (`0` on non-Pro intent gates, `128` on Pro intent gates, `256` on chat/primers, `512` on eval).
- * - **OpenAI reasoning models** (`gpt-5*`, `gpt-6*`, `o3*`, `o4*`): caps `reasoningEffort` to
- *   `"low"` to keep streaming snappy and avoid hidden reasoning token bloat.
+ * - **OpenAI reasoning models** (`gpt-5*`, `gpt-6*`, `o3*`, `o4*`): uses `"medium"` for deep
+ *   eval/curriculum and `"low"` for chat/primers/lite tasks.
  * - **Anthropic Claude**: enables ephemeral prompt caching (`cacheControl: { type: "ephemeral" }`)
- *   on multi-turn / long-context workloads (omitted on tiny 1-shot `fast_decision` prompts).
+ *   on multi-turn / long-context workloads and adaptive `effort` (`"medium"` / `"low"`) on 5.x/4.6+.
  * - **OpenRouter reasoning models** (Nemotron, Flint, DeepSeek-R1, `openrouter/free`): sets
  *   `reasoning.effort: "low"` while omitting the field on non-reasoning models (e.g., Gemma, Llama).
  */

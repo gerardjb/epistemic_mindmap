@@ -1,17 +1,24 @@
-import type {
-  CandidateNode,
-  CartographerDiff,
-  ChatMessage,
-  KnowledgeEdge,
-  KnowledgeGraph,
-  KnowledgeNode,
-  ProficiencyState,
+import {
+  sanitizePrerequisiteEdges,
+  type CandidateNode,
+  type CartographerDiff,
+  type ChallengeFormat,
+  type ChatMessage,
+  type KnowledgeEdge,
+  type KnowledgeGraph,
+  type KnowledgeNode,
+  type PracticeAttemptSummary,
+  type PracticeFluency,
+  type ProficiencyState,
 } from '../schema';
 
 export const RETENTION_REVIEW_THRESHOLD = 0.8;
 export const MASTERY_THRESHOLD = 0.8;
 export const NON_CAUSAL_SCORE_CAP = 0.79;
 export const MIN_CAUSAL_LEARNER_CHARS = 15;
+export const HIGH_RETENTION_DAMPING_THRESHOLD = 0.95;
+export const MCQ_MAX_STABILITY_DAYS = 7;
+export const DRILL_MAX_STABILITY_DAYS = 21;
 
 // Standard FSRS power-law forgetting curve constants:
 // R(t, S) = (1 + F * (t / S))^(-C), yielding R(S, S) = 0.90.
@@ -81,6 +88,9 @@ function computeNextStabilityDays(
   currentStabilityDays: number,
   quality: 1 | 2 | 3 | 4,
   retentionAtReview: number,
+  format: ChallengeFormat = 'socratic',
+  hasPriorCausal = false,
+  fluencyPassed = quality >= 3,
 ): number {
   // Retrieving a concept closer to the forgetting boundary strengthens stability more
   // (classic spacing effect).
@@ -89,6 +99,61 @@ function computeNextStabilityDays(
   if (quality === 1) {
     return roundTo(Math.max(1, currentStabilityDays > 0 ? currentStabilityDays * 0.55 : 1), 2);
   }
+
+  // High-retention same-day damping guard: prevents rapid-fire repeats within minutes
+  // from compounding stability while preserving gentle positive drift on multi-day reviews.
+  if (retentionAtReview > HIGH_RETENTION_DAMPING_THRESHOLD && currentStabilityDays > 0) {
+    if (format === 'mcq' || format === 'drill') {
+      return roundTo(currentStabilityDays, 2);
+    }
+
+    const rawNext =
+      quality === 2
+        ? Math.max(2, currentStabilityDays * 1.05)
+        : quality === 3
+          ? Math.min(365, Math.max(4, currentStabilityDays * 1.45 * spacingBonus))
+          : Math.min(365, Math.max(7, currentStabilityDays * 1.85 * spacingBonus));
+    const dampingWeight =
+      0.15 * ((1 - clamp01(retentionAtReview)) / (1 - HIGH_RETENTION_DAMPING_THRESHOLD));
+    return roundTo(
+      currentStabilityDays + Math.max(0, rawNext - currentStabilityDays) * dampingWeight,
+      2,
+    );
+  }
+
+  if (format === 'mcq') {
+    if (currentStabilityDays === 0) {
+      return fluencyPassed ? 2 : 1.5;
+    }
+    if (currentStabilityDays >= MCQ_MAX_STABILITY_DAYS) {
+      return roundTo(currentStabilityDays, 2);
+    }
+    return roundTo(
+      Math.min(MCQ_MAX_STABILITY_DAYS, currentStabilityDays * (fluencyPassed ? 1.12 : 1.05)),
+      2,
+    );
+  }
+
+  if (format === 'drill') {
+    // Allow acing a procedural drill to rescue retention on already-mastered decayed nodes.
+    if (hasPriorCausal && retentionAtReview < RETENTION_REVIEW_THRESHOLD && fluencyPassed) {
+      return roundTo(
+        Math.min(365, Math.max(currentStabilityDays, currentStabilityDays * 1.25)),
+        2,
+      );
+    }
+    if (currentStabilityDays === 0) {
+      return fluencyPassed ? 3.5 : 2;
+    }
+    if (currentStabilityDays >= DRILL_MAX_STABILITY_DAYS) {
+      return roundTo(currentStabilityDays, 2);
+    }
+    return roundTo(
+      Math.min(DRILL_MAX_STABILITY_DAYS, currentStabilityDays * (fluencyPassed ? 1.25 : 1.08)),
+      2,
+    );
+  }
+
   if (quality === 2) {
     return roundTo(Math.max(2, currentStabilityDays > 0 ? currentStabilityDays * 1.05 : 2), 2);
   }
@@ -102,13 +167,19 @@ function computeNextStabilityDays(
 }
 
 /**
- * Pure deterministic floor guarding against empty or trivial transcripts bypassing the
+ * Pure deterministic floor guarding against empty or trivial Socratic transcripts bypassing the
  * Mastery Gate (e.g., via Cartographer hallucination or prompt injection).
+ * Skipped for `mcq` and `drill` practice formats so short numeric answers are graded deterministically.
  */
 export function enforceTranscriptMasteryFloor(
   diff: CartographerDiff,
   messages: readonly ChatMessage[],
+  format: ChallengeFormat = 'socratic',
 ): CartographerDiff {
+  if (format !== 'socratic') {
+    return diff;
+  }
+
   const learnerMessages = messages.filter((m) => m.role === 'user');
   const totalNonWhitespaceChars = learnerMessages.reduce(
     (sum, msg) => sum + msg.content.replace(/\s+/g, '').length,
@@ -126,15 +197,21 @@ export function enforceTranscriptMasteryFloor(
   return diff;
 }
 
+export type ApplyCartographerDiffOptions = {
+  format?: ChallengeFormat;
+  practiceSummary?: PracticeAttemptSummary;
+};
+
 /**
  * Deterministically applies structured Cartographer rubric signals to a KnowledgeNode.
  * Enforces the Mastery Gate: proficiency.score CANNOT cross 0.80 without at least one
- * free-text causal explanation (`demonstratedCausalReasoning && !usedMultipleChoiceOnly && reasoningQuality >= 3`).
+ * Socratic free-text causal explanation (`format === 'socratic' && demonstratedCausalReasoning && !usedMultipleChoiceOnly && reasoningQuality >= 3`).
  */
 export function applyCartographerDiff(
   node: KnowledgeNode,
   diff: CartographerDiff,
   now: Date = new Date(),
+  options?: ApplyCartographerDiffOptions,
 ): KnowledgeNode {
   if (diff.targetNodeId !== node.id) {
     throw new Error(
@@ -142,15 +219,38 @@ export function applyCartographerDiff(
     );
   }
 
+  const format: ChallengeFormat = options?.format ?? 'socratic';
+  const practiceSummary = options?.practiceSummary;
+  const fluencyPassed = practiceSummary?.fluencyPassed ?? diff.reasoningQuality >= 3;
   const retentionBefore = computeRetentionProbability(node.proficiency, now);
   const earnedCausalCredit =
-    diff.demonstratedCausalReasoning && !diff.usedMultipleChoiceOnly && diff.reasoningQuality >= 3;
+    format === 'socratic' &&
+    diff.demonstratedCausalReasoning &&
+    !diff.usedMultipleChoiceOnly &&
+    diff.reasoningQuality >= 3;
   const hasCausalExplanation = node.proficiency.hasCausalExplanation || earnedCausalCredit;
 
-  // Baseline for newly visited nodes starts from 0.25 on initial illumination so quality 3/4
-  // moves a frontier node smoothly into working knowledge without instant mastery.
-  const baseScore = node.status === 'UNVISITED' ? 0.25 : node.proficiency.score;
-  let nextScore = clamp01(baseScore + SCORE_DELTA_BY_QUALITY[diff.reasoningQuality]);
+  let nextScore: number;
+  if (format === 'mcq') {
+    const baseScore = node.status === 'UNVISITED' ? 0.2 : node.proficiency.score;
+    const delta = diff.reasoningQuality === 1 ? -0.05 : fluencyPassed ? 0.08 : 0.04;
+    nextScore = clamp01(baseScore + delta);
+    if (node.proficiency.hasCausalExplanation && diff.reasoningQuality >= 2) {
+      nextScore = Math.min(nextScore, node.proficiency.score);
+    }
+  } else if (format === 'drill') {
+    const baseScore = node.status === 'UNVISITED' ? 0.25 : node.proficiency.score;
+    const delta = diff.reasoningQuality === 1 ? -0.08 : fluencyPassed ? 0.14 : 0.06;
+    nextScore = clamp01(baseScore + delta);
+    if (node.proficiency.hasCausalExplanation && diff.reasoningQuality >= 2) {
+      nextScore = Math.min(nextScore, node.proficiency.score);
+    }
+  } else {
+    // Baseline for newly visited nodes starts from 0.25 on initial illumination so quality 3/4
+    // moves a frontier node smoothly into working knowledge without instant mastery.
+    const baseScore = node.status === 'UNVISITED' ? 0.25 : node.proficiency.score;
+    nextScore = clamp01(baseScore + SCORE_DELTA_BY_QUALITY[diff.reasoningQuality]);
+  }
 
   if (!hasCausalExplanation) {
     nextScore = Math.min(nextScore, NON_CAUSAL_SCORE_CAP);
@@ -160,7 +260,22 @@ export function applyCartographerDiff(
     node.proficiency.stabilityDays,
     diff.reasoningQuality,
     retentionBefore,
+    format,
+    node.proficiency.hasCausalExplanation,
+    fluencyPassed,
   );
+
+  let nextPracticeFluency: PracticeFluency | undefined = node.proficiency.practiceFluency;
+  if (format === 'mcq' || format === 'drill') {
+    const prev = node.proficiency.practiceFluency;
+    const runStreak = practiceSummary?.bestStreak ?? 0;
+    nextPracticeFluency = {
+      mcqPassed: Boolean(prev?.mcqPassed) || (format === 'mcq' && fluencyPassed),
+      drillPassed: Boolean(prev?.drillPassed) || (format === 'drill' && fluencyPassed),
+      bestStreak: Math.max(prev?.bestStreak ?? 0, runStreak),
+      lastPracticedAt: now.toISOString(),
+    };
+  }
 
   const resolvedSet = new Set(diff.resolvedMisconceptions.map((m) => m.trim().toLowerCase()));
   const retainedMisconceptions = node.misconceptions.filter(
@@ -186,6 +301,7 @@ export function applyCartographerDiff(
       lastReviewed: now.toISOString(),
       evidenceCount: node.proficiency.evidenceCount + 1,
       hasCausalExplanation,
+      ...(nextPracticeFluency ? { practiceFluency: nextPracticeFluency } : {}),
     },
     misconceptions: mergedMisconceptions,
   };
@@ -253,16 +369,20 @@ export function addCandidateNodesToGraph(
     }
   }
 
+  const { edges: sanitizedEdges } = sanitizePrerequisiteEdges(nextEdges);
+
   return {
     ...graph,
     nodes: nextNodes,
-    edges: nextEdges,
+    edges: sanitizedEdges,
   };
 }
 
 export type ApplyGraphDiffOptions = {
   now?: Date;
   acceptedCandidateIds?: readonly string[];
+  format?: ChallengeFormat;
+  practiceSummary?: PracticeAttemptSummary;
 };
 
 /**
@@ -281,7 +401,10 @@ export function applyCartographerDiffToGraph(
   const updatedNodes = graph.nodes.map((node) => {
     if (node.id !== diff.targetNodeId) return node;
     matched = true;
-    return applyCartographerDiff(node, diff, now);
+    return applyCartographerDiff(node, diff, now, {
+      format: options?.format,
+      practiceSummary: options?.practiceSummary,
+    });
   });
 
   if (!matched) {

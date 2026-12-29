@@ -8,3 +8,5 @@ export * from './remediation';
 export * from './spaceLink';
 export * from './backup';
 export * from './telemetry';
+export * from './gamification';
+export * from './practice';

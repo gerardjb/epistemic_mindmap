@@ -5,6 +5,7 @@ import { ChallengeDrawer } from '../components/ChallengeDrawer';
 import { CreateSpaceModal } from '../components/CreateSpaceModal';
 import { ExploreTopicBar, type DistalTopicNudge } from '../components/ExploreTopicBar';
 import { PrimerDrawer } from '../components/PrimerDrawer';
+import { RigorControlBadge, RigorShiftBanner } from '../components/RigorControlBadge';
 import { NON_CAUSAL_SCORE_CAP, computeGraphMetrics } from '../engine';
 import { BenchmarkComparisonSchema, type AudienceLevel, type RemediationSpaceSuggestion } from '../schema';
 import { createAtlasStore, type AtlasPersistenceStore } from '../storage';
@@ -56,6 +57,24 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
     <div>
       <div data-testid="active-graph-id">{atlas.activeGraph.id}</div>
       <div data-testid="node-count">{atlas.activeGraph.nodes.length}</div>
+      <RigorControlBadge
+        rigorLevel={atlas.activeSpaceRigor}
+        adaptiveRigor={atlas.activeSpaceAdaptiveRigor}
+        onChangeRigor={atlas.updateActiveGraphRigor}
+      />
+      {atlas.lastRigorShift && (
+        <RigorShiftBanner
+          shift={atlas.lastRigorShift}
+          onLockCurrentRigor={() => {
+            void atlas.updateActiveGraphRigor({
+              rigorLevel: atlas.lastRigorShift!.nextRigor,
+              adaptiveRigor: false,
+            });
+            atlas.dismissRigorShift();
+          }}
+          onDismiss={atlas.dismissRigorShift}
+        />
+      )}
       <ExploreTopicBar
         isExploring={atlas.isExploringTopic}
         isGeneratingSpace={atlas.isGeneratingCartridge}
@@ -122,6 +141,7 @@ function MockSessionHarness({ store, embedder, onExpose }: HarnessProps) {
           onAddPrerequisiteChain={atlas.addPrerequisiteChainToActiveGraph}
           onLaunchFoundationsSpace={handleLaunchFoundationsSpace}
           onSelectNode={handleJumpToPrerequisiteNode}
+          gamificationLevel={atlas.effectiveGamificationLevel}
           onOpenSettings={() => {}}
           onClose={atlas.closeChallenge}
         />
@@ -1210,5 +1230,528 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(report.baselineArm.allSucceeded).toBe(true);
     expect(report.autoArm.totalTokens).toBeGreaterThan(0);
     expect(progressUpdates[progressUpdates.length - 1]).toBe(6);
+  });
+
+  it('tracks live thinking streak, Epistemic Medals, Next Quest priority, and persisted gamificationLevel across sessions', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // Starter ML atlas has decayed REVIEW nodes -> Next Quest prioritizes the most urgent Memory Rescue
+    expect(latestAtlas.gamificationSummary.nextQuest?.kind).toBe('memory_rescue');
+    const urgentNodeId = latestAtlas.gamificationSummary.nextQuest!.nodeId;
+    expect(latestAtlas.nodeMetrics.get(urgentNodeId)?.visualCategory).toBe('VISITED_REVIEW_DUE');
+    expect(latestAtlas.gamificationSummary.streak.currentStreakDays).toBe(0);
+
+    // Complete a Challenge session on the recommended urgent Memory Rescue node
+    await act(async () => {
+      latestAtlas.openChallengeForNode(urgentNodeId);
+    });
+    await flushPromises(3);
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    const sendButton = container.querySelector(
+      'button[aria-label="Send response"]',
+    ) as HTMLButtonElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(
+        textarea,
+        'Because regularization penalizes large weights and constrains model complexity, it reduces variance on unseen test data at the cost of a small increase in bias.',
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton.click();
+    });
+    await flushPromises(3);
+
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    )!;
+    await act(async () => {
+      evalButton.click();
+    });
+    await flushPromises(4);
+
+    // Streak increments to 1d, memory_guardian & causal_key medals progress/unlock, and Next Quest advances off urgentNodeId
+    expect(latestAtlas.gamificationSummary.streak.currentStreakDays).toBe(1);
+    expect(latestAtlas.gamificationSummary.rescuedReviewCount).toBe(1);
+    expect(
+      latestAtlas.gamificationSummary.medals.find((m) => m.id === 'causal_key')?.unlocked,
+    ).toBe(true);
+    expect(
+      latestAtlas.gamificationSummary.medals.find((m) => m.id === 'memory_guardian')
+        ?.progressCurrent,
+    ).toBe(1);
+    expect(latestAtlas.gamificationSummary.nextQuest?.nodeId).not.toBe(urgentNodeId);
+
+    // Profile gamificationLevel persists cleanly via setGamificationLevel
+    await act(async () => {
+      await latestAtlas.setGamificationLevel('subtle');
+    });
+    await flushPromises(2);
+    expect(latestAtlas.effectiveGamificationLevel).toBe('subtle');
+    const persistedProfiles = await store.listProfiles();
+    const persistedActive = persistedProfiles.find(
+      (p) => p.profileId === latestAtlas.activeProfile.profileId,
+    );
+    expect(persistedActive?.gamificationLevel).toBe('subtle');
+  });
+
+  it('persists Fog-of-War exploration toggle per profile and computes live fog visibility across nodes', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    expect(latestAtlas.fogOfWarEnabled).toBe(false);
+    // Active ML starter graph has illuminated visited nodes and at least one visible/fogged unvisited node
+    const fogValues = Object.values(latestAtlas.gamificationSummary.fogVisibilityByNodeId);
+    expect(fogValues).toContain('illuminated');
+
+    await act(async () => {
+      await latestAtlas.setFogOfWarEnabled(true);
+    });
+    await flushPromises(2);
+
+    expect(latestAtlas.fogOfWarEnabled).toBe(true);
+    const persistedProfiles = await store.listProfiles();
+    const persistedActive = persistedProfiles.find(
+      (p) => p.profileId === latestAtlas.activeProfile.profileId,
+    );
+    expect(persistedActive?.fogOfWarEnabled).toBe(true);
+  });
+
+  it('renders MasteryCeremonyCard unlock celebration and Confidence Calibration reveal on Challenge evaluation', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // Enable full ceremony mode and open a decayed REVIEW node (bayesian_inference starts at 0.78)
+    await act(async () => {
+      await latestAtlas.setGamificationLevel('full');
+      latestAtlas.openChallengeForNode('bayesian_inference');
+    });
+    await flushPromises(3);
+
+    // Select "Solid Mechanism" self-confidence check-in before answering
+    const solidBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Solid Mechanism'),
+    )!;
+    expect(solidBtn).toBeDefined();
+    await act(async () => {
+      solidBtn.click();
+    });
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    const sendButton = container.querySelector(
+      'button[aria-label="Send response"]',
+    ) as HTMLButtonElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+
+    await act(async () => {
+      setNativeValue?.call(
+        textarea,
+        'Because Bayes theorem multiplies the prior belief by the likelihood of new observations, repeated strong evidence overcomes a stubborn prior and updates the posterior distribution.',
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      sendButton.click();
+    });
+    await flushPromises(3);
+
+    const evalButton = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Complete & Evaluate Session'),
+    )!;
+    await act(async () => {
+      evalButton.click();
+    });
+    await flushPromises(4);
+
+    // Ceremony card rendered with Mastery Gate Unlocked, 80%+ progressbar, and Calibrated Mastery reveal
+    const ceremonyCard = container.querySelector('[data-testid="mastery-ceremony-card"]');
+    expect(ceremonyCard).not.toBeNull();
+    expect(ceremonyCard?.textContent).toContain('Mastery Gate Unlocked!');
+    const progressBar = container.querySelector('[role="progressbar"]');
+    expect(Number(progressBar?.getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(80);
+
+    const calibrationReveal = container.querySelector(
+      '[data-testid="confidence-calibration-reveal"]',
+    );
+    expect(calibrationReveal).not.toBeNull();
+    expect(calibrationReveal?.textContent).toContain('Calibrated Mastery');
+  });
+
+  it('runs MCQ practice loop, captures distractor misconception, caps score <0.80, and hands off to Socratic Challenge', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const findButton = (label: string) => {
+      const btn = Array.from(container.querySelectorAll('button')).find(
+        (b) => (b.textContent ?? '').trim() === label,
+      );
+      if (!btn) {
+        throw new Error(`Button "${label}" not found`);
+      }
+      return btn;
+    };
+
+    await act(async () => {
+      latestAtlas.openChallengeForNode('self_attention_transformers');
+    });
+    await flushPromises(6);
+
+    // Switch to MCQ tab (orthogonal format switcher)
+    const mcqTab = findButton('MCQ');
+    await act(async () => {
+      mcqTab.click();
+    });
+    await flushPromises(6);
+
+    // Q1: click distractor A (index 0: Queries) -> captures misconception
+    const optionsQ1 = () =>
+      Array.from(container.querySelectorAll('[aria-label="Multiple choice options"] button')) as HTMLButtonElement[];
+    await act(async () => {
+      optionsQ1()[0]!.click();
+    });
+    await flushPromises(2);
+    expect(container.textContent).toContain('Misconception captured for Socratic follow-up');
+    expect(container.textContent).toContain(
+      'confuses Queries with Values in attention output blending',
+    );
+
+    const advanceBtn = () => {
+      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
+        /Next Question|Finish & Apply Fluency/i.test(b.textContent ?? ''),
+      );
+      if (!btn) throw new Error('Advance button not found');
+      return btn;
+    };
+
+    // Advance & answer Q2-Q5 correctly (correctIndex: 1, 1, 0, 1)
+    const correctIndices = [1, 1, 0, 1];
+    for (const correctIdx of correctIndices) {
+      await act(async () => {
+        advanceBtn().click();
+      });
+      await flushPromises(2);
+      await act(async () => {
+        optionsQ1()[correctIdx]!.click();
+      });
+      await flushPromises(2);
+    }
+
+    // Finish & Apply Fluency
+    await act(async () => {
+      advanceBtn().click();
+    });
+    await flushPromises(6);
+
+    const updatedNode = latestAtlas.activeGraph.nodes.find(
+      (n) => n.id === 'self_attention_transformers',
+    )!;
+    expect(updatedNode.status).toBe('VISITED');
+    expect(updatedNode.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(updatedNode.proficiency.hasCausalExplanation).toBe(false);
+    expect(updatedNode.proficiency.practiceFluency?.mcqPassed).toBe(true);
+    expect(updatedNode.misconceptions).toContain(
+      'confuses Queries with Values in attention output blending',
+    );
+
+    // Socratic handoff CTA must appear and carry the captured misconception into Socratic context
+    const handoffBtn = findButton(
+      'Fluency complete — Step into Socratic Challenge to unlock Mastery (80%+).',
+    );
+    await act(async () => {
+      handoffBtn.click();
+    });
+    await flushPromises(6);
+
+    expect(latestAtlas.selectedSessionContext?.targetNode.existingMisconceptions).toContain(
+      'confuses Queries with Values in attention output blending',
+    );
+    const socraticTab = findButton('Socratic');
+    expect(socraticTab.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('runs Free-Form Drill loop with math equivalence and decouples per-space rigor + lock from profile tone', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const findButton = (label: string) => {
+      const btn = Array.from(container.querySelectorAll('button')).find(
+        (b) => (b.textContent ?? '').trim() === label,
+      );
+      if (!btn) {
+        throw new Error(`Button "${label}" not found`);
+      }
+      return btn;
+    };
+
+    // Load the Kids Algebra & World History cartridge into the active profile
+    await act(async () => {
+      await latestAtlas.loadStarterCartridgeIntoProfile('kids_algebra_world_history');
+    });
+    await flushPromises(4);
+
+    // Switch to Drill format on factoring_quadratics
+    await act(async () => {
+      latestAtlas.openChallengeForNode('factoring_quadratics');
+    });
+    await flushPromises(6);
+
+    const drillTab = findButton('Drill');
+    await act(async () => {
+      drillTab.click();
+    });
+    await flushPromises(6);
+
+    const answers = ['2.0', '3', '0', '2*(x+1)', '1/2'];
+    const submitDrillAnswer = async (val: string) => {
+      const input = container.querySelector(
+        'input[aria-label="Your drill answer"]',
+      ) as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )?.set;
+      await act(async () => {
+        setter?.call(input, val);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const form = input.closest('form')!;
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await flushPromises(2);
+    };
+
+    const advanceBtn = () => {
+      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
+        /Next Problem|Finish & Apply Fluency/i.test(b.textContent ?? ''),
+      );
+      if (!btn) throw new Error('Drill advance button not found');
+      return btn;
+    };
+
+    for (let i = 0; i < answers.length; i += 1) {
+      await submitDrillAnswer(answers[i]!);
+      expect(container.textContent).toContain('Correct!');
+      await act(async () => {
+        advanceBtn().click();
+      });
+      await flushPromises(4);
+    }
+
+    const quadNode = latestAtlas.activeGraph.nodes.find(
+      (n) => n.id === 'factoring_quadratics',
+    )!;
+    expect(quadNode.status).toBe('VISITED');
+    expect(quadNode.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(quadNode.proficiency.hasCausalExplanation).toBe(false);
+    expect(quadNode.proficiency.practiceFluency?.drillPassed).toBe(true);
+
+    const sessions = await store.listSessionsForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      'factoring_quadratics',
+    );
+    expect(sessions[0]?.format).toBe('drill');
+    expect(sessions[0]?.practiceSummary?.accuracy).toBe(1);
+
+    // Manually pin per-space rigor to advanced + locked while profile tone stays unchanged
+    const originalAudience = latestAtlas.activeProfile.audienceLevel;
+    await act(async () => {
+      await latestAtlas.updateActiveGraphRigor({
+        rigorLevel: 'advanced',
+        adaptiveRigor: false,
+      });
+    });
+    await flushPromises(2);
+
+    expect(latestAtlas.activeSpaceRigor).toBe('advanced');
+    expect(latestAtlas.activeSpaceAdaptiveRigor).toBe(false);
+    expect(latestAtlas.activeProfile.audienceLevel).toBe(originalAudience);
+    expect(latestAtlas.selectedSessionContext?.pedagogicalConstraints.rigorLevel).toBe(
+      'advanced',
+    );
+  });
+
+  it('graduates adaptive rigor after 2 deep Socratic sessions, shows RigorShiftBanner lock control, and invalidates cached primers on rigor change', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    // ml_ai_atlas defaults to adult_expert -> 'advanced' (L4)
+    expect(latestAtlas.activeSpaceRigor).toBe('advanced');
+
+    // Open & cache PrimerDrawer at L4
+    await act(async () => {
+      latestAtlas.openPrimerForNode('self_attention_transformers');
+    });
+    await flushPromises(8);
+    const cachedAtL4 = await store.getPrimerForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      'self_attention_transformers',
+    );
+    expect(cachedAtL4?.rigorLevel).toBe('advanced');
+    await act(async () => {
+      latestAtlas.closePrimer();
+    });
+    await flushPromises(2);
+
+    // Complete 2 consecutive quality-4 Socratic sessions with causal reasoning -> graduate L4 -> L5
+    const causalTranscript = [
+      {
+        role: 'user' as const,
+        content:
+          'Because dot-product variance scales linearly with d_k, dividing by sqrt(d_k) prevents softmax saturation and vanishing gradients.',
+        timestamp: '2026-12-10T12:00:00Z',
+      },
+    ];
+    for (let i = 1; i <= 2; i += 1) {
+      await act(async () => {
+        await latestAtlas.applySessionEvaluation({
+          diff: {
+            targetNodeId: 'self_attention_transformers',
+            reasoningQuality: 4,
+            demonstratedCausalReasoning: true,
+            usedMultipleChoiceOnly: false,
+            evidenceSummary: `Deep causal explanation ${i}`,
+            misconceptionsDetected: [],
+            resolvedMisconceptions: [],
+            proposedAdjacentNodes: [],
+          },
+          messages: causalTranscript,
+          mode: 'SCAFFOLD',
+          format: 'socratic',
+          providerId: 'mock',
+          now: new Date(Date.parse('2026-12-10T12:00:00Z') + i * 60_000),
+        });
+      });
+      await flushPromises(3);
+    }
+
+    expect(latestAtlas.activeSpaceRigor).toBe('specialist');
+    expect(latestAtlas.lastRigorShift?.direction).toBe('graduated');
+    expect(container.textContent).toContain('Graduated to Specialist (L5)');
+
+    // Click "Lock at L5" on RigorShiftBanner
+    const lockBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').includes('Lock at L5'),
+    );
+    expect(lockBtn).toBeDefined();
+    await act(async () => {
+      lockBtn!.click();
+    });
+    await flushPromises(3);
+    expect(latestAtlas.activeSpaceAdaptiveRigor).toBe(false);
+    expect(latestAtlas.lastRigorShift).toBeNull();
+
+    // Open RigorControlBadge popover and switch manually to Foundations (L1)
+    const badgeBtn = container.querySelector(
+      'button[aria-label^="Space rigor level:"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      badgeBtn.click();
+    });
+    await flushPromises(2);
+    const foundationsOption = Array.from(
+      container.querySelectorAll('button[role="menuitemradio"]'),
+    ).find((b) => (b.textContent ?? '').includes('Foundations')) as HTMLButtonElement;
+    await act(async () => {
+      foundationsOption.click();
+    });
+    await flushPromises(3);
+    expect(latestAtlas.activeSpaceRigor).toBe('foundations');
+
+    // Re-opening PrimerDrawer should regenerate at L1 rather than serving the stale L4 cache
+    await act(async () => {
+      latestAtlas.openPrimerForNode('self_attention_transformers');
+    });
+    await flushPromises(8);
+    const regeneratedAtL1 = await store.getPrimerForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      'self_attention_transformers',
+    );
+    expect(regeneratedAtL1?.rigorLevel).toBe('foundations');
   });
 });
