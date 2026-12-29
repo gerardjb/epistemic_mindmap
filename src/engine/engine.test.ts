@@ -33,6 +33,7 @@ import {
   computeGraphCentroid,
   computeGraphMetrics,
   computeLinkDistancePx,
+  computePrerequisiteEntryRoots,
   computeNodeSemanticDistance,
   computeRadialTargetRadiusPx,
   computeRetentionProbability,
@@ -1386,5 +1387,72 @@ describe('Deterministic epistemic gamification engine', () => {
     expect(unlockedIds.has('foundations_climber')).toBe(true);
     expect(unlockedIds.has('constellation_navigator')).toBe(true);
     expect(unlockedIds.has('calibrated_thinker')).toBe(true);
+  });
+
+  it('identifies true prerequisite entry roots (ignoring related edges), prioritizes them on naive spaces, and reveals them first in Fog of War', () => {
+    const naiveNode = (id: string, label: string): KnowledgeNode => ({
+      id,
+      label,
+      summary: `${label} summary.`,
+      domain: 'Core',
+      status: 'UNVISITED',
+      proficiency: {
+        score: 0,
+        stabilityDays: 0,
+        lastReviewed: null,
+        evidenceCount: 0,
+        hasCausalExplanation: false,
+      },
+      misconceptions: [],
+    });
+
+    // Hierarchical naive graph: root_a -> mid_b -> adv_c -> deep_d -> cap_e, plus a non-prereq sibling
+    const hierarchicalGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'naive_math',
+      title: 'Algebra Ladder',
+      description: '',
+      defaultAudienceLevel: 'youth_middle_high',
+      nodes: [
+        naiveNode('adv_c', 'Quadratic Formula'),
+        naiveNode('mid_b', 'Linear Equations'),
+        naiveNode('root_a', 'Variables & Expressions'),
+        naiveNode('deep_d', 'Polynomial Roots'),
+        naiveNode('cap_e', 'Complex Factorization'),
+        naiveNode('sibling_x', 'Graphing Symmetry'),
+      ],
+      edges: [
+        { source: 'root_a', target: 'mid_b', relation: 'prerequisite', weight: 0.85 },
+        { source: 'mid_b', target: 'adv_c', relation: 'prerequisite', weight: 0.82 },
+        { source: 'adv_c', target: 'deep_d', relation: 'prerequisite', weight: 0.8 },
+        { source: 'deep_d', target: 'cap_e', relation: 'prerequisite', weight: 0.78 },
+        { source: 'adv_c', target: 'sibling_x', relation: 'related', weight: 0.7 },
+      ],
+    };
+
+    const roots = computePrerequisiteEntryRoots(hierarchicalGraph);
+    expect(Array.from(roots)).toEqual(['root_a']);
+
+    const metrics = computeGraphMetrics(hierarchicalGraph);
+    const quest = selectNextQuest(hierarchicalGraph, metrics);
+    expect(quest?.kind).toBe('frontier_expedition');
+    expect(quest?.nodeId).toBe('root_a');
+    expect(quest?.reason).toContain('Foundational starting point');
+
+    const fog = computeFogVisibility(hierarchicalGraph, metrics);
+    expect(fog.root_a).toBe('visible');
+    expect(fog.cap_e).toBe('fogged');
+
+    // Non-hierarchical survey graph with ZERO prerequisite edges -> no fake entry roots
+    const surveyGraph: KnowledgeGraph = {
+      schemaVersion: 1,
+      id: 'naive_survey',
+      title: 'Mediterranean Culture',
+      description: '',
+      defaultAudienceLevel: 'adult_general',
+      nodes: [naiveNode('food', 'Cuisine'), naiveNode('arch', 'Architecture')],
+      edges: [{ source: 'food', target: 'arch', relation: 'related', weight: 0.75 }],
+    };
+    expect(computePrerequisiteEntryRoots(surveyGraph).size).toBe(0);
   });
 });

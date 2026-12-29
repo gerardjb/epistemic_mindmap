@@ -222,10 +222,72 @@ export function computeDomainMastery(
 }
 
 /**
+ * Identifies true foundational entry-point roots within a Knowledge Space:
+ * nodes that have ZERO incoming `"prerequisite"` edges and at least ONE outgoing
+ * `"prerequisite"` edge (i.e. concepts that unlock downstream dependencies).
+ *
+ * Returns an empty set when the graph has no `"prerequisite"` edges at all
+ * (e.g. non-hierarchical cultural/survey spaces where learners can begin anywhere).
+ */
+export function computePrerequisiteEntryRoots(graph: KnowledgeGraph): Set<string> {
+  const incomingPrereqs = new Map<string, number>();
+  const outgoingPrereqs = new Map<string, number>();
+  let totalPrereqEdges = 0;
+
+  for (const node of graph.nodes) {
+    incomingPrereqs.set(node.id, 0);
+    outgoingPrereqs.set(node.id, 0);
+  }
+
+  for (const edge of graph.edges) {
+    if (edge.relation !== 'prerequisite') continue;
+    totalPrereqEdges += 1;
+    outgoingPrereqs.set(edge.source, (outgoingPrereqs.get(edge.source) ?? 0) + 1);
+    incomingPrereqs.set(edge.target, (incomingPrereqs.get(edge.target) ?? 0) + 1);
+  }
+
+  if (totalPrereqEdges === 0) {
+    return new Set();
+  }
+
+  const roots = new Set<string>();
+  for (const node of graph.nodes) {
+    if ((incomingPrereqs.get(node.id) ?? 0) === 0 && (outgoingPrereqs.get(node.id) ?? 0) > 0) {
+      roots.add(node.id);
+    }
+  }
+
+  // Fallback for legacy cyclic prerequisite graphs: pick node(s) with fewest incoming prereqs
+  // among nodes that have outgoing prerequisites.
+  if (roots.size === 0) {
+    let minIncoming = Number.POSITIVE_INFINITY;
+    for (const node of graph.nodes) {
+      if ((outgoingPrereqs.get(node.id) ?? 0) === 0) continue;
+      const incoming = incomingPrereqs.get(node.id) ?? 0;
+      if (incoming < minIncoming) {
+        minIncoming = incoming;
+      }
+    }
+    if (Number.isFinite(minIncoming)) {
+      for (const node of graph.nodes) {
+        if (
+          (outgoingPrereqs.get(node.id) ?? 0) > 0 &&
+          (incomingPrereqs.get(node.id) ?? 0) === minIncoming
+        ) {
+          roots.add(node.id);
+        }
+      }
+    }
+  }
+
+  return roots;
+}
+
+/**
  * Deterministically selects the highest-value next epistemic quest in the active graph:
  * 1. Urgent Memory Rescue (most decayed `REVIEW` node)
  * 2. Closest Scaffold (nearest unvisited node within analogical reach)
- * 3. Frontier Expedition (unvisited frontier node, preferring edge-adjacent entries)
+ * 3. Frontier Expedition (unvisited prerequisite entry roots on naive spaces, else edge-adjacent entries)
  */
 export function selectNextQuest(
   graph: KnowledgeGraph,
@@ -243,11 +305,13 @@ export function selectNextQuest(
     label: string;
     distance: number;
     touchesVisited: boolean;
+    isEntryRoot: boolean;
   }> = [];
 
   const visitedIds = new Set(
     graph.nodes.filter((n) => n.status === 'VISITED').map((n) => n.id),
   );
+  const entryRoots = computePrerequisiteEntryRoots(graph);
   const adjacentToVisited = new Set<string>();
   for (const edge of graph.edges) {
     if (visitedIds.has(edge.source)) adjacentToVisited.add(edge.target);
@@ -277,6 +341,7 @@ export function selectNextQuest(
         label: node.label,
         distance: metrics.semanticDistance,
         touchesVisited: adjacentToVisited.has(node.id),
+        isEntryRoot: entryRoots.has(node.id),
       });
     }
   }
@@ -312,6 +377,7 @@ export function selectNextQuest(
     frontiers.sort(
       (a, b) =>
         Number(b.touchesVisited) - Number(a.touchesVisited) ||
+        Number(b.isEntryRoot) - Number(a.isEntryRoot) ||
         a.distance - b.distance,
     );
     const top = frontiers[0]!;
@@ -322,7 +388,9 @@ export function selectNextQuest(
       headline: visitedIds.size === 0 ? 'First Expedition' : 'Chart the Frontier',
       reason:
         visitedIds.size === 0
-          ? 'Start here to establish your first anchor in this Knowledge Space.'
+          ? top.isEntryRoot
+            ? 'Foundational starting point — unlocks downstream concepts in this Knowledge Space.'
+            : 'Start here to establish your first anchor in this Knowledge Space.'
           : 'Uncharted territory — take a Frontier diagnostic or spawn a stepping-stone bridge.',
       semanticDistance: top.distance,
     };
@@ -335,7 +403,7 @@ export function selectNextQuest(
  * Computes deterministic Fog-of-War visibility states for every node in a graph:
  * - `'illuminated'`: already `VISITED`
  * - `'visible'`: 1-hop graph neighbor of a `VISITED` node or within `SCAFFOLD` semantic reach
- *   (or initial entry nodes when the space has zero visited nodes so a naive space stays playable)
+ *   (or foundational prerequisite entry roots when the space has zero visited nodes)
  * - `'fogged'`: uncharted territory beyond immediate reach
  */
 export function computeFogVisibility(
@@ -348,7 +416,8 @@ export function computeFogVisibility(
   );
 
   if (visitedIds.size === 0) {
-    // Naive space: reveal up to 4 foundational entry nodes (fewest incoming prerequisite edges)
+    // Naive space: reveal foundational prerequisite entry roots first (up to 4 nodes)
+    const entryRoots = computePrerequisiteEntryRoots(graph);
     const incomingPrereqs = new Map<string, number>();
     for (const n of graph.nodes) incomingPrereqs.set(n.id, 0);
     for (const e of graph.edges) {
@@ -357,7 +426,9 @@ export function computeFogVisibility(
       }
     }
     const ordered = [...graph.nodes].sort(
-      (a, b) => (incomingPrereqs.get(a.id) ?? 0) - (incomingPrereqs.get(b.id) ?? 0),
+      (a, b) =>
+        Number(entryRoots.has(b.id)) - Number(entryRoots.has(a.id)) ||
+        (incomingPrereqs.get(a.id) ?? 0) - (incomingPrereqs.get(b.id) ?? 0),
     );
     const entryIds = new Set(ordered.slice(0, Math.min(4, ordered.length)).map((n) => n.id));
     for (const node of graph.nodes) {
