@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AudienceLevelSchema, EdgeRelationSchema } from './graph';
+import { AudienceLevelSchema, EdgeRelationSchema, RigorLevelSchema } from './graph';
 
 export const CartridgeSizePresetSchema = z.enum(['focused', 'standard', 'deep']);
 export type CartridgeSizePreset = z.infer<typeof CartridgeSizePresetSchema>;
@@ -14,6 +14,7 @@ export const CartridgeGenerationRequestSchema = z.object({
   topic: z.string().trim().min(2).max(160),
   focusContext: z.string().trim().max(400).optional(),
   audienceLevel: AudienceLevelSchema.default('adult_general'),
+  rigorLevel: RigorLevelSchema.optional(),
   nodeCount: z.number().int().min(4).max(20).default(12),
 });
 export type CartridgeGenerationRequest = z.infer<typeof CartridgeGenerationRequestSchema>;

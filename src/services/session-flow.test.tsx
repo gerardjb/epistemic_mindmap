@@ -1185,4 +1185,223 @@ describe('End-to-end ChallengeDrawer + Cartographer + Storage flow (Mock mode)',
     expect(latestAtlas.spaceLinks[0]?.profileId).toBe(restoredProfile.profileId);
     expect(latestAtlas.crossSpaceAnchorsEnabled).toBe(false);
   });
+
+  it('runs MCQ practice loop, captures distractor misconception, caps score <0.80, and hands off to Socratic Challenge', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const findButton = (label: string) => {
+      const btn = Array.from(container.querySelectorAll('button')).find(
+        (b) => (b.textContent ?? '').trim() === label,
+      );
+      if (!btn) {
+        throw new Error(`Button "${label}" not found`);
+      }
+      return btn;
+    };
+
+    await act(async () => {
+      latestAtlas.openChallengeForNode('self_attention_transformers');
+    });
+    await flushPromises(6);
+
+    // Switch to MCQ tab (orthogonal format switcher)
+    const mcqTab = findButton('MCQ');
+    await act(async () => {
+      mcqTab.click();
+    });
+    await flushPromises(6);
+
+    // Q1: click distractor A (index 0: Queries) -> captures misconception
+    const optionsQ1 = () =>
+      Array.from(container.querySelectorAll('[aria-label="Multiple choice options"] button')) as HTMLButtonElement[];
+    await act(async () => {
+      optionsQ1()[0]!.click();
+    });
+    await flushPromises(2);
+    expect(container.textContent).toContain('Misconception captured for Socratic follow-up');
+    expect(container.textContent).toContain(
+      'confuses Queries with Values in attention output blending',
+    );
+
+    const advanceBtn = () => {
+      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
+        /Next Question|Finish & Apply Fluency/i.test(b.textContent ?? ''),
+      );
+      if (!btn) throw new Error('Advance button not found');
+      return btn;
+    };
+
+    // Advance & answer Q2-Q5 correctly (correctIndex: 1, 1, 0, 1)
+    const correctIndices = [1, 1, 0, 1];
+    for (const correctIdx of correctIndices) {
+      await act(async () => {
+        advanceBtn().click();
+      });
+      await flushPromises(2);
+      await act(async () => {
+        optionsQ1()[correctIdx]!.click();
+      });
+      await flushPromises(2);
+    }
+
+    // Finish & Apply Fluency
+    await act(async () => {
+      advanceBtn().click();
+    });
+    await flushPromises(6);
+
+    const updatedNode = latestAtlas.activeGraph.nodes.find(
+      (n) => n.id === 'self_attention_transformers',
+    )!;
+    expect(updatedNode.status).toBe('VISITED');
+    expect(updatedNode.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(updatedNode.proficiency.hasCausalExplanation).toBe(false);
+    expect(updatedNode.proficiency.practiceFluency?.mcqPassed).toBe(true);
+    expect(updatedNode.misconceptions).toContain(
+      'confuses Queries with Values in attention output blending',
+    );
+
+    // Socratic handoff CTA must appear and carry the captured misconception into Socratic context
+    const handoffBtn = findButton(
+      'Fluency complete — Step into Socratic Challenge to unlock Mastery (80%+).',
+    );
+    await act(async () => {
+      handoffBtn.click();
+    });
+    await flushPromises(6);
+
+    expect(latestAtlas.selectedSessionContext?.targetNode.existingMisconceptions).toContain(
+      'confuses Queries with Values in attention output blending',
+    );
+    const socraticTab = findButton('Socratic');
+    expect(socraticTab.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('runs Free-Form Drill loop with math equivalence and decouples per-space rigor + lock from profile tone', async () => {
+    const store = createAtlasStore({ forceMemory: true });
+    let latestAtlas!: ReturnType<typeof useAtlasState>;
+
+    await act(async () => {
+      root.render(
+        <MockSessionHarness
+          store={store}
+          onExpose={(api) => {
+            latestAtlas = api;
+          }}
+        />,
+      );
+    });
+    await flushPromises(4);
+
+    const findButton = (label: string) => {
+      const btn = Array.from(container.querySelectorAll('button')).find(
+        (b) => (b.textContent ?? '').trim() === label,
+      );
+      if (!btn) {
+        throw new Error(`Button "${label}" not found`);
+      }
+      return btn;
+    };
+
+    // Load the Kids Algebra & World History cartridge into the active profile
+    await act(async () => {
+      await latestAtlas.loadStarterCartridgeIntoProfile('kids_algebra_world_history');
+    });
+    await flushPromises(4);
+
+    // Switch to Drill format on factoring_quadratics
+    await act(async () => {
+      latestAtlas.openChallengeForNode('factoring_quadratics');
+    });
+    await flushPromises(6);
+
+    const drillTab = findButton('Drill');
+    await act(async () => {
+      drillTab.click();
+    });
+    await flushPromises(6);
+
+    const answers = ['2.0', '3', '0', '2*(x+1)', '1/2'];
+    const submitDrillAnswer = async (val: string) => {
+      const input = container.querySelector(
+        'input[aria-label="Your drill answer"]',
+      ) as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )?.set;
+      await act(async () => {
+        setter?.call(input, val);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const form = input.closest('form')!;
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await flushPromises(2);
+    };
+
+    const advanceBtn = () => {
+      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
+        /Next Problem|Finish & Apply Fluency/i.test(b.textContent ?? ''),
+      );
+      if (!btn) throw new Error('Drill advance button not found');
+      return btn;
+    };
+
+    for (let i = 0; i < answers.length; i += 1) {
+      await submitDrillAnswer(answers[i]!);
+      expect(container.textContent).toContain('Correct!');
+      await act(async () => {
+        advanceBtn().click();
+      });
+      await flushPromises(4);
+    }
+
+    const quadNode = latestAtlas.activeGraph.nodes.find(
+      (n) => n.id === 'factoring_quadratics',
+    )!;
+    expect(quadNode.status).toBe('VISITED');
+    expect(quadNode.proficiency.score).toBeLessThanOrEqual(NON_CAUSAL_SCORE_CAP);
+    expect(quadNode.proficiency.hasCausalExplanation).toBe(false);
+    expect(quadNode.proficiency.practiceFluency?.drillPassed).toBe(true);
+
+    const sessions = await store.listSessionsForNode(
+      latestAtlas.activeProfile.profileId,
+      latestAtlas.activeGraph.id,
+      'factoring_quadratics',
+    );
+    expect(sessions[0]?.format).toBe('drill');
+    expect(sessions[0]?.practiceSummary?.accuracy).toBe(1);
+
+    // Manually pin per-space rigor to advanced + locked while profile tone stays unchanged
+    const originalAudience = latestAtlas.activeProfile.audienceLevel;
+    await act(async () => {
+      await latestAtlas.updateActiveGraphRigor({
+        rigorLevel: 'advanced',
+        adaptiveRigor: false,
+      });
+    });
+    await flushPromises(2);
+
+    expect(latestAtlas.activeSpaceRigor).toBe('advanced');
+    expect(latestAtlas.activeSpaceAdaptiveRigor).toBe(false);
+    expect(latestAtlas.activeProfile.audienceLevel).toBe(originalAudience);
+    expect(latestAtlas.selectedSessionContext?.pedagogicalConstraints.rigorLevel).toBe(
+      'advanced',
+    );
+  });
 });

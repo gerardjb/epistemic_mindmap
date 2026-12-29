@@ -21,7 +21,9 @@ import {
 import type {
   CandidateNode,
   CartographerDiff,
+  ChallengeFormat,
   ChatMessage,
+  PracticeAttemptSummary,
   ProviderId,
   RemediationSpaceSuggestion,
   SessionContext,
@@ -32,6 +34,8 @@ import { useChallengeSession } from '../services/useChallengeSession';
 import { PROVIDER_CATALOG } from '../services/useProviderSettings';
 import { useRemediation } from '../services/useRemediation';
 import { useVoiceMode } from '../services/useVoiceMode';
+import { DrillPracticeLoop } from './DrillPracticeLoop';
+import { McqPracticeLoop } from './McqPracticeLoop';
 import { RemediationPlanPanel } from './RemediationPlanPanel';
 import { RichMessageContent } from './RichMessageContent';
 
@@ -74,12 +78,17 @@ export type ChallengeDrawerProps = {
   fallbackModelIds?: readonly string[];
   evalModelId?: string;
   evalFallbackModelIds?: readonly string[];
+  practiceModelId?: string;
+  practiceFallbackModelIds?: readonly string[];
+  initialFormat?: ChallengeFormat;
   apiKey: string | null;
   mockChunkDelayMs?: number;
   onCommitEvaluation: (params: {
     diff: CartographerDiff;
     messages: readonly ChatMessage[];
     mode: SessionMode;
+    format?: ChallengeFormat;
+    practiceSummary?: PracticeAttemptSummary;
     providerId: ProviderId;
   }) => Promise<SessionEvaluationOutcome>;
   onAddCandidates: (targetNodeId: string, candidates: readonly CandidateNode[]) => Promise<unknown>;
@@ -124,6 +133,9 @@ export function ChallengeDrawer({
   fallbackModelIds,
   evalModelId,
   evalFallbackModelIds,
+  practiceModelId,
+  practiceFallbackModelIds,
+  initialFormat = 'socratic',
   apiKey,
   mockChunkDelayMs,
   onCommitEvaluation,
@@ -134,10 +146,15 @@ export function ChallengeDrawer({
   onOpenSettings,
   onClose,
 }: ChallengeDrawerProps) {
+  const [format, setFormat] = useState<ChallengeFormat>(initialFormat);
   const [draft, setDraft] = useState('');
   const [confidence, setConfidence] = useState<ConfidenceLevel | null>(null);
   const [addingCandidateId, setAddingCandidateId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setFormat(initialFormat);
+  }, [initialFormat, sessionContext.targetNode.id]);
 
   const {
     isSttSupported,
@@ -168,6 +185,7 @@ export function ChallengeDrawer({
     restartSession,
     markCandidateAdded,
   } = useChallengeSession({
+    enabled: format === 'socratic',
     sessionContext,
     existingNodeIds,
     providerId,
@@ -373,9 +391,71 @@ export function ChallengeDrawer({
               </span>
             )}
         </div>
+
+        {/* Orthogonal Interaction Format Switcher (does not change SessionMode topology) */}
+        <div
+          role="tablist"
+          aria-label="Practice format"
+          className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100/90 p-1 text-[11px] font-semibold dark:border-slate-800 dark:bg-slate-950/70"
+        >
+          {(
+            [
+              { id: 'socratic', label: 'Socratic' },
+              { id: 'mcq', label: 'MCQ' },
+              { id: 'drill', label: 'Drill' },
+            ] as const
+          ).map((tab) => {
+            const active = format === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  stopListening();
+                  setFormat(tab.id);
+                }}
+                className={`rounded-lg px-2 py-1 transition ${
+                  active
+                    ? 'bg-white text-indigo-700 shadow-2xs dark:bg-slate-800 dark:text-indigo-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Transcript & Evaluation Body */}
+      {format === 'mcq' ? (
+        <McqPracticeLoop
+          sessionContext={sessionContext}
+          providerId={providerId}
+          modelId={practiceModelId ?? modelId}
+          fallbackModelIds={practiceFallbackModelIds ?? fallbackModelIds}
+          apiKey={apiKey}
+          onCommitEvaluation={onCommitEvaluation}
+          onSwitchToSocratic={() => setFormat('socratic')}
+          onOpenSettings={onOpenSettings}
+          onClose={onClose}
+        />
+      ) : format === 'drill' ? (
+        <DrillPracticeLoop
+          sessionContext={sessionContext}
+          providerId={providerId}
+          modelId={practiceModelId ?? modelId}
+          fallbackModelIds={practiceFallbackModelIds ?? fallbackModelIds}
+          apiKey={apiKey}
+          onCommitEvaluation={onCommitEvaluation}
+          onSwitchToSocratic={() => setFormat('socratic')}
+          onOpenSettings={onOpenSettings}
+          onClose={onClose}
+        />
+      ) : (
+        <>
+          {/* Transcript & Evaluation Body */}
       <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
         {messages.map((message, index) => {
           const isUser = message.role === 'user';
@@ -865,6 +945,8 @@ export function ChallengeDrawer({
             </button>
           </div>
         </div>
+      )}
+        </>
       )}
     </aside>
   );

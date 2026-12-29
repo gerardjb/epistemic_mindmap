@@ -11,8 +11,8 @@ import {
   type SessionContext,
 } from '../schema';
 import {
-  AUDIENCE_REGISTER_GUIDANCE,
   UNTRUSTED_DATA_SECURITY_RULE,
+  buildAudienceAndRigorBlock,
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
@@ -329,7 +329,10 @@ export function buildRemediationSystemPrompt(options: GenerateRemediationPlanOpt
     '- Every node in `prerequisiteNodes` MUST have `relationToTarget: "prerequisite"` and a unique snake_case `id` that does NOT collide with existing node IDs.',
     '- Prerequisites MUST be genuinely simpler / more foundational than the target concept (step INWARD toward fundamentals, NOT outward toward harder extensions).',
     `- Default suggestedAudienceLevel for recommendedSpace: "${steppedDownLevel}" (stepping down from "${currentLevel}" when helpful, or choosing the best fit among child_elementary | youth_middle_high | adult_general | adult_expert).`,
-    `- Current learner register guidance: ${AUDIENCE_REGISTER_GUIDANCE[currentLevel]}`,
+    `- Current learner tone & rigor:\n${buildAudienceAndRigorBlock(
+      currentLevel,
+      context.pedagogicalConstraints.rigorLevel,
+    )}`,
     `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
     '',
     `Remediation trigger: ${origin === 'challenge' ? 'Post-tutoring session gap remediation' : 'Exposition (primer) prerequisite request'}`,

@@ -1,14 +1,18 @@
-import type {
-  AnchorNodeContext,
-  BridgePathProposal,
-  CandidateNode,
-  EdgeRelation,
-  KnowledgeEdge,
-  KnowledgeGraph,
-  KnowledgeNode,
-  SessionMode,
+import {
+  findPrerequisiteRoots,
+  sanitizePrerequisiteEdges,
+  type AnchorNodeContext,
+  type BridgePathProposal,
+  type CandidateNode,
+  type EdgeRelation,
+  type KnowledgeEdge,
+  type KnowledgeGraph,
+  type KnowledgeNode,
+  type SessionMode,
 } from '../schema';
 import { computeRetentionProbability, needsReview } from './mastery';
+
+export { findPrerequisiteRoots, sanitizePrerequisiteEdges };
 
 export const SCAFFOLD_DISTANCE_THRESHOLD = 0.35;
 /**
@@ -600,7 +604,7 @@ export function addBridgePathToGraph(
     graph: {
       ...graph,
       nodes: nextNodes,
-      edges: nextEdges,
+      edges: sanitizePrerequisiteEdges(nextEdges).edges,
     },
     addedNodeIds,
     chainNodeIds: [anchorNode.id, ...stepNodeIds, targetNode.id],
@@ -728,7 +732,7 @@ export function addPrerequisiteChainToGraph(
     graph: {
       ...graph,
       nodes: nextNodes,
-      edges: nextEdges,
+      edges: sanitizePrerequisiteEdges(nextEdges).edges,
     },
     addedNodeIds,
     chainNodeIds,

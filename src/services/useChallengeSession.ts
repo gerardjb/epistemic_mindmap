@@ -6,21 +6,25 @@ import {
 } from '../agents';
 import type {
   CartographerDiff,
+  ChallengeFormat,
   ChatMessage,
   KnowledgeNode,
+  PracticeAttemptSummary,
   ProviderId,
   SessionContext,
   SessionMode,
 } from '../schema';
-import type { SessionEvaluationOutcome } from './useAtlasState';
+import type { RigorShiftDecision, SessionEvaluationOutcome } from './useAtlasState';
 
 export type ChallengeEvaluationReport = {
   diff: CartographerDiff;
   beforeNode: KnowledgeNode;
   afterNode: KnowledgeNode;
+  rigorShift?: RigorShiftDecision;
 };
 
 export type UseChallengeSessionOptions = {
+  enabled?: boolean;
   sessionContext: SessionContext;
   existingNodeIds: readonly string[];
   providerId: ProviderId;
@@ -34,11 +38,14 @@ export type UseChallengeSessionOptions = {
     diff: CartographerDiff;
     messages: readonly ChatMessage[];
     mode: SessionMode;
+    format?: ChallengeFormat;
+    practiceSummary?: PracticeAttemptSummary;
     providerId: ProviderId;
   }) => Promise<SessionEvaluationOutcome>;
 };
 
 export function useChallengeSession({
+  enabled = true,
   sessionContext,
   existingNodeIds,
   providerId,
@@ -133,6 +140,13 @@ export function useChallengeSession({
   // Start a fresh Socratic session when target node, provider, or explicit restart changes.
   // StrictMode-safe: cleanup aborts the first mount's stream and the second mount starts cleanly.
   useEffect(() => {
+    if (!enabled) {
+      abortRef.current?.abort();
+      setIsStreaming(false);
+      setIsModelReasoning(false);
+      return;
+    }
+
     const snapshot = latestSessionContextRef.current;
     frozenContextRef.current = snapshot;
 
@@ -148,7 +162,7 @@ export function useChallengeSession({
     return () => {
       abortRef.current?.abort();
     };
-  }, [targetNodeId, providerId, restartNonce, runTutorTurn]);
+  }, [enabled, targetNodeId, providerId, restartNonce, runTutorTurn]);
 
   const sendMessage = useCallback(
     async (rawInput: string) => {
@@ -198,6 +212,7 @@ export function useChallengeSession({
         diff,
         messages,
         mode: contextSnapshot.sessionMode,
+        format: 'socratic',
         providerId,
       });
 
@@ -205,6 +220,7 @@ export function useChallengeSession({
         diff,
         beforeNode: outcome.beforeNode,
         afterNode: outcome.afterNode,
+        ...(outcome.rigorShift ? { rigorShift: outcome.rigorShift } : {}),
       });
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {

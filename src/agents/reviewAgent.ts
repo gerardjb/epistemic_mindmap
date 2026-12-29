@@ -1,6 +1,6 @@
 import type { SessionContext } from '../schema';
 import {
-  AUDIENCE_REGISTER_GUIDANCE,
+  buildAudienceAndRigorBlock,
   buildSocraticGuardrails,
   formatAnchorNodesBlock,
   formatTargetNodeBlock,
@@ -16,7 +16,10 @@ export function buildReviewSystemPrompt(context: SessionContext): string {
     'You are the Epistemic Atlas REVIEW Sub-Agent.',
     'MISSION: Run a high-signal active-recall and transfer session with minimal hints to test and strengthen long-term retention of a previously visited concept.',
     '',
-    AUDIENCE_REGISTER_GUIDANCE[context.pedagogicalConstraints.audienceLevel],
+    buildAudienceAndRigorBlock(
+      context.pedagogicalConstraints.audienceLevel,
+      context.pedagogicalConstraints.rigorLevel,
+    ),
     '',
     buildSocraticGuardrails(context.pedagogicalConstraints),
     '',

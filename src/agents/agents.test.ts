@@ -4,6 +4,8 @@ import {
   GraphSchema,
   RemediationPlanSchema,
   SessionContextSchema,
+  findPrerequisiteRoots,
+  sanitizePrerequisiteEdges,
   type AudienceLevel,
   type ChatMessage,
   type SessionContext,
@@ -11,10 +13,15 @@ import {
 import {
   ANTHROPIC_BROWSER_HEADERS,
   MissingApiKeyError,
+  buildAudienceAndRigorBlock,
+  buildBridgeSystemPrompt,
   buildCartographerSystemPrompt,
+  buildCartridgeSystemPrompt,
   buildFrontierSystemPrompt,
+  buildPracticeBatchSystemPrompt,
   buildPrimerFollowUpSystemPrompt,
   buildProviderOptions,
+  buildRemediationSystemPrompt,
   buildReviewSystemPrompt,
   buildScaffoldSystemPrompt,
   buildStreamingPrimerSystemPrompt,
@@ -27,10 +34,13 @@ import {
   extractAndParseBridgeProposal,
   extractAndParseCartographerDiff,
   extractAndParseCartridgeDraft,
+  extractAndParseDrillBatch,
+  extractAndParseMcqBatch,
   extractAndParseRemediationPlan,
   fetchAvailableModels,
   generateBridgeNodes,
   generateKnowledgeCartridge,
+  generatePracticeBatch,
   generateRemediationPlan,
   isRetryableModelFallbackError,
   materializeNaiveKnowledgeGraph,
@@ -1065,5 +1075,288 @@ describe('Task-Based Model Router & Automatic Tier Fallback', () => {
       }),
     ).rejects.toThrow(MissingApiKeyError);
     expect(nonRetryAttempted).toEqual(['gemini-helium']);
+  });
+});
+
+describe('Decoupled Tone × Rigor prompt injection', () => {
+  it('injects independent audienceLevel tone and rigorLevel difficulty across all prompt builders', async () => {
+    const adultBeginner = makeContext({
+      pedagogicalConstraints: {
+        audienceLevel: 'adult_general',
+        rigorLevel: 'foundations',
+        socraticStrict: true,
+        maxTurnsBeforeDiagnostic: 4,
+      },
+    });
+    const kidAce = makeContext({
+      pedagogicalConstraints: {
+        audienceLevel: 'child_elementary',
+        rigorLevel: 'advanced',
+        socraticStrict: true,
+        maxTurnsBeforeDiagnostic: 4,
+      },
+    });
+
+    const adultBlock = buildAudienceAndRigorBlock('adult_general', 'foundations');
+    expect(adultBlock).toContain('adult_general');
+    expect(adultBlock).toContain('Tier 1/5 — foundations');
+
+    for (const prompt of [
+      buildReviewSystemPrompt(adultBeginner),
+      buildScaffoldSystemPrompt(adultBeginner),
+      buildFrontierSystemPrompt(adultBeginner),
+      buildStreamingPrimerSystemPrompt(adultBeginner),
+      buildPrimerFollowUpSystemPrompt(adultBeginner),
+      buildCartographerSystemPrompt(adultBeginner, []),
+      buildPracticeBatchSystemPrompt('mcq', adultBeginner),
+      buildPracticeBatchSystemPrompt('drill', adultBeginner),
+      buildRemediationSystemPrompt({
+        context: adultBeginner,
+        origin: 'challenge',
+        providerId: 'mock',
+      }),
+    ]) {
+      expect(prompt).toContain('adult_general');
+      expect(prompt).toContain('Tier 1/5 — foundations');
+    }
+
+    const bridgePrompt = buildBridgeSystemPrompt({
+      anchorNode: { id: 'a', label: 'A', summary: 'Summary A' },
+      targetNode: { id: 'b', label: 'B', summary: 'Summary B' },
+      audienceLevel: 'child_elementary',
+      rigorLevel: 'advanced',
+      providerId: 'mock',
+    });
+    expect(bridgePrompt).toContain('child_elementary');
+    expect(bridgePrompt).toContain('Tier 4/5 — advanced');
+
+    const cartridgePrompt = buildCartridgeSystemPrompt({
+      topic: 'Linear Algebra',
+      audienceLevel: 'child_elementary',
+      rigorLevel: 'advanced',
+      nodeCount: 12,
+    });
+    expect(cartridgePrompt).toContain('child_elementary');
+    expect(cartridgePrompt).toContain('Tier 4/5 — advanced');
+
+    const mockPrimer = await streamNodePrimer({
+      context: kidAce,
+      providerId: 'mock',
+      mockChunkDelayMs: 0,
+    });
+    expect(mockPrimer.audienceLevel).toBe('child_elementary');
+    expect(mockPrimer.rigorLevel).toBe('advanced');
+  });
+});
+
+describe('Strict prerequisite edge curation and DAG sanitizer', () => {
+  it('enforces Mechanism-Blocking Test, direction, sparsity, and entry roots in cartridge & cartographer prompts', () => {
+    const cartridgePrompt = buildCartridgeSystemPrompt({
+      topic: 'Tunisian Culture & History',
+      audienceLevel: 'adult_general',
+      rigorLevel: 'proficient',
+      nodeCount: 12,
+    });
+    expect(cartridgePrompt).toContain('Mechanism-Blocking Test');
+    expect(cartridgePrompt).toContain('Anti-Cosine-Similarity');
+    expect(cartridgePrompt).toContain('2–3 entry-point roots');
+    expect(cartridgePrompt).toContain('transitive shortcuts');
+    expect(cartridgePrompt).toContain('0–15% prerequisite edges');
+    expect(cartridgePrompt).toContain('~25–45%');
+
+    const cartographerPrompt = buildCartographerSystemPrompt(makeContext(), ['linear_algebra_vectors']);
+    expect(cartographerPrompt).toContain('Mechanism-Blocking Test');
+    expect(cartographerPrompt).toContain('candidate -> target');
+    expect(cartographerPrompt).toContain('target -> candidate');
+  });
+
+  it('downgrades cyclic prerequisite edges to related in materializeNaiveKnowledgeGraph without deleting them', async () => {
+    const cyclicGraph = materializeNaiveKnowledgeGraph(
+      {
+        id: 'cyclic_test',
+        title: 'Cyclic Test',
+        description: 'Cycle check',
+        nodes: [
+          { id: 'a', label: 'A', summary: 'Node A' },
+          { id: 'b', label: 'B', summary: 'Node B' },
+          { id: 'c', label: 'C', summary: 'Node C' },
+        ],
+        edges: [
+          { source: 'a', target: 'b', relation: 'prerequisite', weight: 0.8 },
+          { source: 'b', target: 'c', relation: 'prerequisite', weight: 0.8 },
+          { source: 'c', target: 'a', relation: 'prerequisite', weight: 0.8 },
+        ],
+      },
+      'adult_general',
+      'Cyclic Test',
+      'developing',
+    );
+
+    expect(cyclicGraph.rigorLevel).toBe('developing');
+    expect(cyclicGraph.edges).toHaveLength(3);
+    expect(cyclicGraph.edges[2]?.relation).toBe('related');
+    expect(sanitizePrerequisiteEdges(cyclicGraph.edges).downgradedCount).toBe(0);
+    expect(findPrerequisiteRoots(cyclicGraph).map((n) => n.id)).toEqual(['a']);
+
+    const mockCartridge = await generateKnowledgeCartridge({
+      topic: 'Classical Mechanics',
+      audienceLevel: 'youth_middle_high',
+      rigorLevel: 'proficient',
+      nodeCount: 10,
+      providerId: 'mock',
+    });
+    expect(mockCartridge.rigorLevel).toBe('proficient');
+    expect(sanitizePrerequisiteEdges(mockCartridge.edges).downgradedCount).toBe(0);
+    expect(findPrerequisiteRoots(mockCartridge).length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('practiceAgent: Mock batches, raw JSON extraction, and provider guardrails', () => {
+  it('generates valid 5-item offline Mock MCQ and Drill batches with impliedMisconception tags', async () => {
+    const quadCtx = makeContext({
+      targetNode: {
+        id: 'quadratic_equations',
+        label: 'Quadratic Equations',
+        summary: 'Solving ax^2 + bx + c = 0 and parabola vertex form.',
+        currentProficiency: 0.3,
+        semanticDistanceFromFrontier: 0.2,
+        existingMisconceptions: ['flips sign of h'],
+      },
+    });
+
+    const mcqBatch = await generatePracticeBatch({
+      format: 'mcq',
+      context: quadCtx,
+      providerId: 'mock',
+    });
+    expect(mcqBatch.targetNodeId).toBe('quadratic_equations');
+    expect(mcqBatch.items).toHaveLength(5);
+    expect(
+      mcqBatch.items.every((item) =>
+        item.options.some((opt) => Boolean(opt.impliedMisconception)),
+      ),
+    ).toBe(true);
+
+    const drillBatch = await generatePracticeBatch({
+      format: 'drill',
+      context: quadCtx,
+      providerId: 'mock',
+    });
+    expect(drillBatch.targetNodeId).toBe('quadratic_equations');
+    expect(drillBatch.items).toHaveLength(5);
+    expect(
+      drillBatch.items.some((item) => item.gradingMode === 'math_expression'),
+    ).toBe(true);
+    expect(drillBatch.items.every((item) => item.commonErrors.length >= 1)).toBe(true);
+
+    // Generic fallback node works offline as well
+    const genericCtx = makeContext({
+      targetNode: {
+        id: 'silk_road_trade',
+        label: 'Silk Road Trade',
+        summary: 'Relay caravan networks linking East Asia and the Mediterranean.',
+        currentProficiency: 0,
+        semanticDistanceFromFrontier: 0.5,
+        existingMisconceptions: [],
+      },
+    });
+    const genericMcq = await generatePracticeBatch({
+      format: 'mcq',
+      context: genericCtx,
+      providerId: 'mock',
+    });
+    const genericDrill = await generatePracticeBatch({
+      format: 'drill',
+      context: genericCtx,
+      providerId: 'mock',
+    });
+    expect(genericMcq.items).toHaveLength(5);
+    expect(genericDrill.items).toHaveLength(5);
+  });
+
+  it('extracts MCQ and Drill batches resiliently from fenced raw LLM JSON with <think> blocks', () => {
+    const rawMcq = `<think>Drafting 4 items</think>
+\`\`\`json
+{
+  "targetNodeId": "wrong_id",
+  "items": [
+    {
+      "id": "q1",
+      "prompt": "P1?",
+      "options": [
+        { "text": "Correct", },
+        { "text": "Wrong 1", "impliedMisconception": "misc 1" },
+        { "text": "Wrong 2", "impliedMisconception": "misc 2" },
+      ],
+      "correctIndex": "0",
+      "hint": "H1",
+      "explanation": "E1",
+      "difficulty": "1",
+    },
+    { "id": "q2", "prompt": "P2?", "options": [{ "text": "A" }, { "text": "B" }, { "text": "C" }], "correctIndex": 1, "hint": "H2", "explanation": "E2" },
+    { "id": "q3", "prompt": "P3?", "options": [{ "text": "A" }, { "text": "B" }, { "text": "C" }], "correctIndex": 2, "hint": "H3", "explanation": "E3" },
+    { "id": "q4", "prompt": "P4?", "options": [{ "text": "A" }, { "text": "B" }, { "text": "C" }], "correctIndex": 0, "hint": "H4", "explanation": "E4" },
+  ],
+}
+\`\`\``;
+
+    const parsedMcq = extractAndParseMcqBatch(rawMcq, 'bayes');
+    expect(parsedMcq.targetNodeId).toBe('bayes');
+    expect(parsedMcq.items).toHaveLength(4);
+    expect(parsedMcq.items[0]?.options[1]?.impliedMisconception).toBe('misc 1');
+
+    const rawDrill = `<think>Designing drills</think>
+\`\`\`json
+{
+  "targetNodeId": "bayes",
+  "items": [
+    {
+      "id": "d1",
+      "prompt": "Compute 1/2",
+      "expectedAnswer": "0.5",
+      "acceptedVariants": ["1/2",],
+      "gradingMode": "math_expression",
+      "hint": "Divide",
+      "explanation": "0.5",
+      "commonErrors": [{ "pattern": "2", "matchType": "numeric", "impliedMisconception": "inverted" }],
+      "difficulty": 1,
+    },
+    { "id": "d2", "prompt": "Compute 2+2", "expectedAnswer": "4", "gradingMode": "numeric", "hint": "Add", "explanation": "4" },
+    { "id": "d3", "prompt": "Compute 3*2", "expectedAnswer": "6", "gradingMode": "numeric", "hint": "Mul", "explanation": "6" },
+    { "id": "d4", "prompt": "Compute 9-4", "expectedAnswer": "5", "gradingMode": "numeric", "hint": "Sub", "explanation": "5" },
+  ]
+}
+\`\`\``;
+
+    const parsedDrill = extractAndParseDrillBatch(rawDrill, 'bayes');
+    expect(parsedDrill.items).toHaveLength(4);
+    expect(parsedDrill.items[0]?.gradingMode).toBe('math_expression');
+    expect(parsedDrill.items[0]?.commonErrors[0]?.impliedMisconception).toBe('inverted');
+  });
+
+  it('routes practice_generation to balanced tier and enforces provider guardrails', () => {
+    const googleRoute = resolveModelForTask({
+      providerId: 'google',
+      taskRole: 'practice_generation',
+    });
+    expect(googleRoute.tier).toBe('balanced');
+
+    expect(buildProviderOptions('google', 'gemini-4-hydrogen', 'practice_generation')).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'low' } },
+    });
+    expect(buildProviderOptions('google', 'gemini-2.5-flash', 'practice_generation')).toEqual({
+      google: { thinkingConfig: { thinkingBudget: 256 } },
+    });
+    expect(buildProviderOptions('openai', 'gpt-6.2-terra', 'practice_generation')).toEqual({
+      openai: { reasoningEffort: 'low' },
+    });
+    expect(buildProviderOptions('anthropic', 'claude-sonnet-5-6', 'practice_generation')).toEqual({
+      anthropic: { cacheControl: { type: 'ephemeral' }, effort: 'low' },
+    });
+    expect(buildProviderOptions('openrouter', 'openrouter/free', 'practice_generation')).toEqual({
+      openrouter: { reasoning: { effort: 'low' } },
+    });
+    expect(supportsCustomTemperature('openai', 'gpt-6.2-terra')).toBe(false);
+    expect(supportsCustomTemperature('anthropic', 'claude-sonnet-5-6')).toBe(false);
   });
 });

@@ -26,6 +26,7 @@ export const TASK_ROLE_TO_TIER: Record<AgentTaskRole, ModelTier> = {
   tutor_chat: 'balanced',
   primer_exposition: 'balanced',
   bridge_generation: 'balanced',
+  practice_generation: 'balanced',
   structured_eval: 'deep',
   curriculum_design: 'deep',
   fast_decision: 'lite',

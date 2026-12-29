@@ -5,6 +5,7 @@ import {
   EdgeRelationSchema,
   GeneratedCartridgeDraftSchema,
   GraphSchema,
+  sanitizePrerequisiteEdges,
   type AudienceLevel,
   type CartridgeGenerationRequest,
   type EdgeRelation,
@@ -13,10 +14,11 @@ import {
   type KnowledgeGraph,
   type KnowledgeNode,
   type ProviderId,
+  type RigorLevel,
 } from '../schema';
 import {
-  AUDIENCE_REGISTER_GUIDANCE,
   UNTRUSTED_DATA_SECURITY_RULE,
+  buildAudienceAndRigorBlock,
   sanitizeTagBoundary,
 } from './prompts';
 import { buildProviderOptions, createLanguageModel, supportsCustomTemperature } from './provider';
@@ -26,6 +28,7 @@ export type GenerateKnowledgeCartridgeOptions = {
   topic: string;
   focusContext?: string;
   audienceLevel: AudienceLevel;
+  rigorLevel?: RigorLevel;
   nodeCount?: number;
   providerId: ProviderId;
   modelId?: string;
@@ -176,6 +179,7 @@ export function materializeNaiveKnowledgeGraph(
   draft: GeneratedCartridgeDraft,
   audienceLevel: AudienceLevel,
   fallbackTopic: string,
+  rigorLevel?: RigorLevel,
 ): KnowledgeGraph {
   const idMap = new Map<string, string>();
   const usedIds = new Set<string>();
@@ -251,6 +255,7 @@ export function materializeNaiveKnowledgeGraph(
     }
   }
 
+  const { edges: dagEdges } = sanitizePrerequisiteEdges(edges);
   const graphId = slugifyId(draft.id || draft.title || fallbackTopic, 'custom_atlas');
 
   return GraphSchema.parse({
@@ -261,8 +266,9 @@ export function materializeNaiveKnowledgeGraph(
       draft.description.trim() ||
       `Custom naive learning space curated for exploring ${fallbackTopic.trim()}.`,
     defaultAudienceLevel: audienceLevel,
+    ...(rigorLevel ? { rigorLevel } : {}),
     nodes,
-    edges,
+    edges: dagEdges,
   });
 }
 
@@ -385,13 +391,30 @@ function buildMockCartridgeDraft(request: CartridgeGenerationRequest): Generated
     domain: tpl.domain,
   }));
 
+  // Guarantee 2–3 zero-in-degree entry roots (chosen[0], chosen[1], and chosen[7] when present)
+  // with strictly acyclic, non-transitive prerequisite edges.
   const edges: GeneratedCartridgeDraft['edges'] = [];
+  if (chosen.length >= 3) {
+    edges.push({ source: chosen[0]!.id, target: chosen[2]!.id, relation: 'prerequisite', weight: 0.82 });
+  }
+  if (chosen.length >= 4) {
+    edges.push({ source: chosen[1]!.id, target: chosen[3]!.id, relation: 'prerequisite', weight: 0.8 });
+  }
+  if (chosen.length >= 5) {
+    edges.push({ source: chosen[2]!.id, target: chosen[4]!.id, relation: 'prerequisite', weight: 0.78 });
+  }
+
   for (let i = 0; i < chosen.length - 1; i += 1) {
+    const src = chosen[i]!.id;
+    const tgt = chosen[i + 1]!.id;
+    if (edges.some((e) => (e.source === src && e.target === tgt) || (e.source === tgt && e.target === src))) {
+      continue;
+    }
     edges.push({
-      source: chosen[i]!.id,
-      target: chosen[i + 1]!.id,
-      relation: i < 2 ? 'prerequisite' : i % 3 === 0 ? 'extends' : 'related',
-      weight: i < 3 ? 0.82 : 0.74,
+      source: src,
+      target: tgt,
+      relation: i % 3 === 0 ? 'extends' : i % 2 === 0 ? 'analogous' : 'related',
+      weight: 0.74,
     });
   }
   // Add a few cross-links so the force-directed map has organic cluster structure
@@ -400,8 +423,8 @@ function buildMockCartridgeDraft(request: CartridgeGenerationRequest): Generated
     edges.push({ source: chosen[1]!.id, target: chosen[5]!.id, relation: 'extends', weight: 0.72 });
   }
   if (chosen.length >= 10) {
-    edges.push({ source: chosen[2]!.id, target: chosen[7]!.id, relation: 'analogous', weight: 0.66 });
-    edges.push({ source: chosen[4]!.id, target: chosen[8]!.id, relation: 'related', weight: 0.7 });
+    edges.push({ source: chosen[7]!.id, target: chosen[9]!.id, relation: 'related', weight: 0.66 });
+    edges.push({ source: chosen[4]!.id, target: chosen[8]!.id, relation: 'analogous', weight: 0.7 });
   }
 
   return GeneratedCartridgeDraftSchema.parse({
@@ -415,7 +438,7 @@ function buildMockCartridgeDraft(request: CartridgeGenerationRequest): Generated
   });
 }
 
-function buildCartridgeSystemPrompt(request: CartridgeGenerationRequest): string {
+export function buildCartridgeSystemPrompt(request: CartridgeGenerationRequest): string {
   const safeTopic = sanitizeTagBoundary(request.topic, 'untrusted_concept_data');
   const safeFocus = request.focusContext
     ? sanitizeTagBoundary(request.focusContext, 'untrusted_concept_data')
@@ -425,12 +448,17 @@ function buildCartridgeSystemPrompt(request: CartridgeGenerationRequest): string
     'You are the Epistemic Atlas Knowledge Space Curator.',
     `Design a cohesive, well-structured starter knowledge graph containing exactly ${request.nodeCount} distinct, genuinely teachable concepts for the learner's chosen topic.`,
     '',
-    AUDIENCE_REGISTER_GUIDANCE[request.audienceLevel],
+    buildAudienceAndRigorBlock(request.audienceLevel, request.rigorLevel),
     '',
     'CURATION RULES:',
     `- Emit ${request.nodeCount} high-value, concrete concept nodes grouped cleanly into 2–4 natural thematic "domain" tags (e.g., History, Geography, Cuisine, Culture — or Foundations, Mechanics, Applications).`,
     '- Every node must have a concise snake_case "id", a crisp human-readable "label", and a 1–2 sentence "summary" explaining concrete mechanisms, context, or significance.',
     '- Connect concepts with meaningful "edges" (typically 1.3x–1.8x the number of nodes) using relation types "prerequisite" | "analogous" | "related" | "extends" and weights between 0.55 and 0.90.',
+    '- STRICT PREREQUISITE EDGE CURATION RULES (4 mandatory invariants):',
+    '  1. Mechanism-Blocking Test (Anti-Cosine-Similarity Rule): Emit "prerequisite" ONLY when a learner cannot genuinely grasp the mechanism of "target" without first understanding "source" (e.g., Linear Algebra -> Self-Attention). NEVER tag close semantic siblings as prerequisites—use "analogous" (e.g., L1 <-> L2 Regularization) or "related" (e.g., Tunisian Cuisine <-> Tunisian Architecture) instead.',
+    '  2. Explicit Direction: "source" is the foundational prerequisite learned FIRST, and "target" is the dependent concept unlocked AFTER.',
+    '  3. Sparsity, Transitive Reduction & Entry Roots: Guarantee 2–3 entry-point roots (nodes with zero incoming "prerequisite" edges) in every new space; omit redundant transitive shortcuts (skip A -> C when A -> B -> C exists); aim for 0–15% prerequisite edges on survey/cultural/history spaces vs. ~25–45% on cumulative technical/STEM domains.',
+    '  4. Strict DAG Acyclicity: "prerequisite" edges MUST form a strict directed acyclic graph (never mutual prerequisites or cycles).',
     '- NEVER create self-loop edges (source === target) or edges referencing node IDs not in "nodes".',
     '- NEVER invent proficiency scores, visited statuses, or spatial coordinates—all nodes start unvisited as a naive learning space.',
     `- ${UNTRUSTED_DATA_SECURITY_RULE}`,
@@ -479,12 +507,18 @@ export async function generateKnowledgeCartridge(
     topic: options.topic,
     focusContext: options.focusContext?.trim() || undefined,
     audienceLevel: options.audienceLevel,
+    ...(options.rigorLevel ? { rigorLevel: options.rigorLevel } : {}),
     nodeCount: options.nodeCount ?? 12,
   });
 
   if (options.providerId === 'mock') {
     const mockDraft = buildMockCartridgeDraft(request);
-    return materializeNaiveKnowledgeGraph(mockDraft, request.audienceLevel, request.topic);
+    return materializeNaiveKnowledgeGraph(
+      mockDraft,
+      request.audienceLevel,
+      request.topic,
+      request.rigorLevel,
+    );
   }
 
   const liveProviderId = options.providerId;
@@ -537,6 +571,7 @@ export async function generateKnowledgeCartridge(
               result.output,
               request.audienceLevel,
               request.topic,
+              request.rigorLevel,
             );
           }
 
@@ -553,7 +588,12 @@ export async function generateKnowledgeCartridge(
           });
 
           const draft = extractAndParseCartridgeDraft(fallback.text);
-          return materializeNaiveKnowledgeGraph(draft, request.audienceLevel, request.topic);
+          return materializeNaiveKnowledgeGraph(
+            draft,
+            request.audienceLevel,
+            request.topic,
+            request.rigorLevel,
+          );
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') {
             throw error;
