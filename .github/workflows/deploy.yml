@@ -5,7 +5,6 @@ on:
     branches:
       - master
       - main
-      - alpha1
       - dev
   workflow_dispatch:
 
@@ -31,10 +30,6 @@ jobs:
             subpath: ""
             db_name: ""
             default_cartridge_id: ""
-          - branch: alpha1
-            subpath: "alpha1"
-            db_name: "epistemic-atlas-alpha1"
-            default_cartridge_id: "tunisia_history_culture"
           - branch: dev
             subpath: "dev"
             db_name: "epistemic-atlas-dev"

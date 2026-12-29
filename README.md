@@ -2,7 +2,7 @@
 
 A local-first, zero-backend spatial knowledge acquisition engine that maps demonstrated proficiency across interactive force-directed knowledge clouds, projects semantic distance locally using 384-dim MiniLM embeddings inside a Web Worker, pairs expository primers with offline interactive visuals, and launches topology-aware Socratic sub-agents (`REVIEW`, `SCAFFOLD`, and `FRONTIER`) backed by deterministic mastery & FSRS retention math.
 
-**Live Web App:** `https://gerardjb.github.io/epistemic_mindmap/` (`master`), with parallel preview deployments at `/dev/` and `/alpha1/`.
+**Live Web App:** `https://gerardjb.github.io/epistemic_mindmap/` (`master`), with a parallel preview deployment at `/dev/`.
 
 ## Key Features
 
